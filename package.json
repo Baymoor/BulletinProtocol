@@ -1,20 +1,20 @@
 {
-  "name": "jira-global-page-ui-kit",
-  "version": "1.1.54-next.4",
-  "main": "index.js",
-  "license": "MIT",
+  "name": "bulletin-protocol",
+  "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "scripts": {
-    "lint": "eslint src/**/*"
-  },
-  "devDependencies": {
-    "eslint": "^8.56.0",
-    "eslint-plugin-react-hooks": "^4.6.0"
+    "lint": "forge lint",
+    "deploy": "forge deploy",
+    "tunnel": "forge tunnel"
   },
   "dependencies": {
-    "@forge/bridge": "7.4.0-next.4",
-    "@forge/react": "12.6.0-next.2",
-    "@forge/resolver": "2.0.2",
+    "@forge/api": "^8.6.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/events": "^3.0.12",
+    "@forge/react": "^12.6.1",
+    "@forge/resolver": "^2.0.2",
+    "@forge/sql": "^4.0.12",
     "react": "^18.2.0"
   }
 }

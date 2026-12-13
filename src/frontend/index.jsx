@@ -1,18 +1,57 @@
+// Jira issue panel (UI Kit). Placeholder timeline so the app deploys and you
+// can see MCP writes land. The real design is yours to build on top.
+
 import React, { useEffect, useState } from 'react';
-import ForgeReconciler, { Text } from '@forge/react';
+import ForgeReconciler, { Heading, Inline, Lozenge, SectionMessage, Stack, Text } from '@forge/react';
 import { invoke } from '@forge/bridge';
+
+const STATUS_LOOK = { open: 'inprogress', blocked: 'removed', done: 'success' };
+
+const Handoff = ({ handoff }) => (
+  <Stack space="space.050">
+    <Inline space="space.100" alignBlock="center">
+      <Lozenge appearance={STATUS_LOOK[handoff.status] ?? 'default'}>{handoff.status}</Lozenge>
+      <Text weight="bold">
+        #{handoff.id} {handoff.fromAi} to {handoff.toAi}
+      </Text>
+      {handoff.prePivot && <Lozenge appearance="moved">pre-pivot v{handoff.directionVersion}</Lozenge>}
+    </Inline>
+    <Text>{handoff.summary}</Text>
+    <Text color="color.text.subtle">Next: {handoff.nextPrompt}</Text>
+  </Stack>
+);
 
 const App = () => {
   const [data, setData] = useState(null);
+
   useEffect(() => {
-    invoke('getText', { example: 'my-invoke-variable' }).then(setData);
+    invoke('getPanelData')
+      .then(setData)
+      .catch(() => setData({ ready: false }));
   }, []);
 
+  if (!data) return <Text>Loading handoffs...</Text>;
+
+  if (!data.ready) {
+    return (
+      <SectionMessage appearance="warning">
+        <Text>Bulletin Protocol is still setting up its database. Reload in a minute.</Text>
+      </SectionMessage>
+    );
+  }
+
   return (
-    <>
-      <Text>Hello world!</Text>
-      <Text>{data ? data : 'Loading...'}</Text>
-    </>
+    <Stack space="space.200">
+      <Stack space="space.050">
+        <Heading as="h3">Direction v{data.direction.version}</Heading>
+        <Text>{data.direction.goal ?? 'No direction set for this project yet.'}</Text>
+      </Stack>
+      {data.handoffs.length === 0 ? (
+        <Text color="color.text.subtle">No handoffs on this issue yet.</Text>
+      ) : (
+        data.handoffs.map((handoff) => <Handoff key={handoff.id} handoff={handoff} />)
+      )}
+    </Stack>
   );
 };
 
