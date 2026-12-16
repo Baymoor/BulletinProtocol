@@ -2,9 +2,9 @@
 
 import { makeResolver, type Request } from '@forge/resolver';
 import { sql } from '@forge/sql';
-import { activeDirection, type HandoffRow } from './tools.ts';
-import { requireIssue } from './access.ts';
-import type { PanelData, PanelResolvers } from './contracts.ts';
+import { activeDirection, type HandoffRow } from './tools';
+import { requireIssue } from './access';
+import type { PanelData, PanelResolvers } from './contracts';
 
 async function getPanelData({ context }: Request): Promise<PanelData> {
   const issueKey: unknown = context.extension?.issue?.key;

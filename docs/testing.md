@@ -7,7 +7,7 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-The same command works for a developer, a coding agent and GitHub Actions. It runs strict TypeScript checks and the Node test runner. For a faster repeat, use `npm test`. The suite uses Node's experimental module mocks to replace Forge services and an in-memory SQLite database to run the application's SQL. It never needs a site, secrets or a live installation.
+The same command works for a developer, a coding agent and GitHub Actions. It compiles the app and tests with strict TypeScript checks into the ignored `dist` folder, then runs the Node test runner. Use `npm run typecheck` to check types alone. The suite uses Node's experimental module mocks to replace Forge services and an in-memory SQLite database to run the application's SQL. It never needs a site, secrets or a live installation.
 
 ## What counts as evidence
 

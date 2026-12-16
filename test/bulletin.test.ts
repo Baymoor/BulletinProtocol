@@ -48,9 +48,9 @@ mock.module('@forge/sql', { exports: {
 } });
 mock.module('@forge/events', { exports: { Queue: class {} } });
 
-const { CREATE_ARTIFACTS, CREATE_DIRECTIONS, CREATE_HANDOFFS } = await import('../src/schema.ts');
-const { getDirection, listHandoffs, postHandoff, listAttachments } = await import('../src/tools.ts');
-const { handler } = await import('../src/resolvers.ts');
+const { CREATE_ARTIFACTS, CREATE_DIRECTIONS, CREATE_HANDOFFS }: typeof import('../src/schema') = require('../src/schema');
+const { getDirection, listHandoffs, postHandoff, listAttachments }: typeof import('../src/tools') = require('../src/tools');
+const { handler }: typeof import('../src/resolvers') = require('../src/resolvers');
 
 beforeEach(() => {
   jiraStatus = 200;

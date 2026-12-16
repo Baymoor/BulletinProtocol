@@ -5,11 +5,12 @@
   "license": "MIT",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-test-module-mocks --test test/*.test.ts",
-    "check": "npm run typecheck && npm test",
+    "test": "npm run build && node --experimental-test-module-mocks --test dist/test/*.test.js",
+    "check": "npm test",
     "lint": "forge lint",
     "deploy": "forge deploy --non-interactive --environment development",
-    "tunnel": "forge tunnel"
+    "tunnel": "forge tunnel",
+    "build": "tsc --project tsconfig.json"
   },
   "dependencies": {
     "@forge/api": "^8.6.0",

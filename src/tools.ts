@@ -1,8 +1,8 @@
 // Forge invokes each action with model-supplied inputs and an invocation
 // context. Treat every input as untrusted, including the agent labels.
 import { sql, type UpdateQueryResponse } from '@forge/sql';
-import { AccessDenied, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access.ts';
-import type { Direction, HandoffStatus } from './contracts.ts';
+import { AccessDenied, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access';
+import type { Direction, HandoffStatus } from './contracts';
 
 type Input = Record<string, unknown>;
 type Invocation = { principal?: { accountId?: string }; accountId?: string };
