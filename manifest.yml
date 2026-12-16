@@ -9,7 +9,8 @@ modules:
   rovo:mcp:
     - key: bulletin-mcp
       name: Bulletin Protocol # Server name (max 30 characters)
-      tools: # The wiring: action keys, 4 of 50 (max)
+      tools:
+        # The wiring: action keys, 4 of 50 (max)
         - get-direction # Retrieve from Forge SQL directions table
         - list-handoffs # Retrieve from Forge SQL hand-offs table
         - post-handoff # Post to Forge SQL in the hand-offs table
@@ -24,7 +25,8 @@ modules:
       description: >-
         Call this first in every session. Returns the active Project Direction
         for a Jira project: version, goal, constraints and shared agent
-        instructions. Pass the version as directionVersion when you post a handoff.
+        instructions. Pass the version as directionVersion when you post a
+        handoff.
       inputs:
         projectKey:
           title: Project key
@@ -50,7 +52,8 @@ modules:
           title: Addressed to
           type: string
           required: false
-          description: "Only briefs addressed to this receiver: claude, chatgpt, gemini or human."
+          description: "Only briefs addressed to this receiver: claude, chatgpt, gemini or
+            human."
         status:
           title: Status
           type: string
@@ -91,12 +94,14 @@ modules:
           title: Summary
           type: string
           required: true
-          description: What was done and what was decided. Max 2000 characters, no chat logs.
+          description: What was done and what was decided. Max 2000 characters, no chat
+            logs.
         nextPrompt:
           title: Next prompt
           type: string
           required: true
-          description: The exact instruction the receiver should run next. Max 4000 characters.
+          description: The exact instruction the receiver should run next. Max 4000
+            characters.
         directionVersion:
           title: Direction version
           type: integer
@@ -106,7 +111,8 @@ modules:
           title: Status
           type: string
           required: false
-          description: "open (default) or blocked. Use blocked when a human decision is needed."
+          description: "open (default) or blocked. Use blocked when a human decision is
+            needed."
         replyTo:
           title: Reply to
           type: integer
@@ -116,7 +122,8 @@ modules:
           title: Attachment ids
           type: string
           required: false
-          description: Comma-separated Jira attachment ids from list-attachments, for example 10001,10002.
+          description: Comma-separated Jira attachment ids from list-attachments, for
+            example 10001,10002.
 
     - key: list-attachments
       name: List attachments
@@ -191,7 +198,7 @@ permissions:
     - read:jira-work
 
 app:
-  id: ari:cloud:ecosystem::app/REPLACE-WITH-YOUR-APP-ID # forge register writes the real id here
+  id: ari:cloud:ecosystem::app/aeab5502-785a-4170-a0dd-ca94b304cfd7
   runtime:
     name: nodejs24.x
     memoryMB: 256
