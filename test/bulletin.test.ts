@@ -195,3 +195,44 @@ test('CG-8: invalid version inputs cannot turn into a valid v0', async () => {
   }
   assert.equal(statements, 0);
 });
+
+// Each pivot completes before the old reply arrives. A pivot racing a reply
+// between the version check and the insert needs a separate concurrency test.
+test('CG-10/N3: ten ordered pivots each reject the outdated reply, then a fresh reply closes only its parent', async () => {
+  const setDirection = (version: number) => database
+    .prepare('INSERT INTO directions (project_key, version, goal, pivot_reason, created_by) VALUES (?, ?, ?, ?, ?)')
+    .run('CG', version, `Goal ${version}`, version === 1 ? null : `Reason ${version}`, 'alice');
+  const storedHandoffs = () => database.prepare('SELECT * FROM handoffs ORDER BY id').all().map((row) => ({ ...row }));
+
+  setDirection(1);
+  const parent = await postHandoff({ ...handoff, directionVersion: 1 }, actor);
+  assert.ok(parent.ok);
+  const other = await postHandoff({ ...handoff, directionVersion: 1, summary: 'A separate open handoff.' }, actor);
+  assert.ok(other.ok);
+  const before = storedHandoffs();
+  const reply = {
+    ...handoff, replyTo: parent.handoff_id, fromAi: 'gemini', toAi: 'claude', summary: 'Reviewed the diagram.',
+  };
+
+  for (let version = 2; version <= 11; version++) {
+    setDirection(version);
+    const rejected = await postHandoff({ ...reply, directionVersion: version - 1 }, colleague);
+    assert.ok(!rejected.ok);
+    assert.equal(rejected.error, 'STALE_DIRECTION');
+    assert.equal(rejected.direction?.version, version);
+    assert.equal(rejected.direction?.goal, `Goal ${version}`);
+    assert.equal(rejected.direction?.pivot_reason, `Reason ${version}`);
+    // Full rows show that no reply was added and both handoffs are untouched.
+    assert.deepEqual(storedHandoffs(), before);
+  }
+
+  const accepted = await postHandoff({ ...reply, directionVersion: 11 }, colleague);
+  assert.ok(accepted.ok);
+  const [closed, untouched, saved, ...extra] = storedHandoffs();
+  assert.deepEqual(closed, { ...before[0], status: 'done' });
+  assert.deepEqual(untouched, before[1]);
+  assert.equal(saved.id, accepted.handoff_id);
+  assert.equal(saved.parent_id, parent.handoff_id);
+  assert.equal(saved.direction_version, 11);
+  assert.deepEqual(extra, []);
+});
