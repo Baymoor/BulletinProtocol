@@ -8,6 +8,9 @@ let database: DatabaseSync;
 let jiraStatus: number;
 let canonicalKey: string | undefined;
 let statements: number;
+// Called just before each SQL statement runs. A test can use it to save a new
+// direction at an exact point inside a tool call, without timers.
+let beforeStatement: (sql: string) => void;
 const actor = { principal: { accountId: 'alice' } };
 const colleague = { principal: { accountId: 'bob' } };
 const issue = { issueKey: 'CG-8' };
@@ -33,6 +36,7 @@ const prepare = (sql: string) => ({
   bindParams: (...args: SQLInputValue[]) => ({
     execute: async () => {
       statements++;
+      beforeStatement(sql);
       const statement = database.prepare(sql);
       if (/^\s*SELECT/i.test(sql)) return { rows: statement.all(...args) };
       const result = statement.run(...args);
@@ -55,6 +59,7 @@ const { handler }: typeof import('../src/resolvers') = require('../src/resolvers
 beforeEach(() => {
   jiraStatus = 200;
   statements = 0;
+  beforeStatement = () => {};
   canonicalKey = undefined;
   database = new DatabaseSync(':memory:');
   // Run the app's DDL with SQLite's primary key syntax and without MySQL's
@@ -73,6 +78,12 @@ const panel = (projectKey = 'CG') => handler({
   call: { functionKey: 'getPanelData' },
   context: { extension: { issue: { key: 'CG-8' }, project: { key: projectKey } } },
 }, actor);
+
+// Save a direction straight to the database. The app has no editor for it yet (CG-9).
+const setDirection = (version: number) => database
+  .prepare('INSERT INTO directions (project_key, version, goal, pivot_reason, created_by) VALUES (?, ?, ?, ?, ?)')
+  .run('CG', version, `Goal ${version}`, version === 1 ? null : `Reason ${version}`, 'alice');
+const storedHandoffs = () => database.prepare('SELECT * FROM handoffs ORDER BY id').all().map((row) => ({ ...row }));
 
 test('CG-8: an unset project returns v0 and a reader can retrieve the exact handoff', async () => {
   const direction = await getDirection({ projectKey: 'cg' }, actor);
@@ -196,14 +207,9 @@ test('CG-8: invalid version inputs cannot turn into a valid v0', async () => {
   assert.equal(statements, 0);
 });
 
-// Each pivot completes before the old reply arrives. A pivot racing a reply
-// between the version check and the insert needs a separate concurrency test.
+// Each pivot completes before the old reply arrives. The tests after this one
+// cover a direction that changes while a reply is being saved.
 test('CG-10/N3: ten ordered pivots each reject the outdated reply, then a fresh reply closes only its parent', async () => {
-  const setDirection = (version: number) => database
-    .prepare('INSERT INTO directions (project_key, version, goal, pivot_reason, created_by) VALUES (?, ?, ?, ?, ?)')
-    .run('CG', version, `Goal ${version}`, version === 1 ? null : `Reason ${version}`, 'alice');
-  const storedHandoffs = () => database.prepare('SELECT * FROM handoffs ORDER BY id').all().map((row) => ({ ...row }));
-
   setDirection(1);
   const parent = await postHandoff({ ...handoff, directionVersion: 1 }, actor);
   assert.ok(parent.ok);
@@ -236,3 +242,36 @@ test('CG-10/N3: ten ordered pivots each reject the outdated reply, then a fresh 
   assert.equal(saved.direction_version, 11);
   assert.deepEqual(extra, []);
 });
+
+// The first version check passes, then the new direction is saved right before
+// the reply would be. v0 to v1 is the developer's first direction, v1 to v2 a pivot.
+for (const used of [0, 1]) {
+  test(`CG-10: a change from v${used} to v${used + 1} between the version check and the insert still rejects the reply`, async () => {
+    if (used > 0) setDirection(used);
+    const parent = await postHandoff({ ...handoff, directionVersion: used }, actor);
+    assert.ok(parent.ok);
+    const before = storedHandoffs();
+    const reply = {
+      ...handoff, replyTo: parent.handoff_id, fromAi: 'gemini', toAi: 'claude', attachmentIds: '18',
+    };
+
+    beforeStatement = (sql) => {
+      if (!/^\s*INSERT INTO handoffs/i.test(sql)) return;
+      beforeStatement = () => {}; // change the direction once only
+      setDirection(used + 1);
+    };
+    const rejected = await postHandoff({ ...reply, directionVersion: used }, colleague);
+    assert.ok(!rejected.ok);
+    assert.equal(rejected.error, 'STALE_DIRECTION');
+    assert.equal(rejected.direction?.version, used + 1);
+    // No reply was added, the parent is still open and no file was linked.
+    assert.deepEqual(storedHandoffs(), before);
+    const files = await listAttachments(issue, colleague);
+    assert.ok(files.ok);
+    assert.deepEqual(files.attachments[0].handoff_ids, []);
+
+    const accepted = await postHandoff({ ...reply, directionVersion: used + 1 }, colleague);
+    assert.ok(accepted.ok);
+    assert.equal(storedHandoffs()[0].status, 'done');
+  });
+}

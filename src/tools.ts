@@ -49,6 +49,15 @@ const MAX_LIMIT = 25;
 const fail = (error: string, message: string, extra: { direction?: Direction } = {}) =>
   ({ ok: false as const, error, message, ...extra });
 
+// post-handoff checks the version twice. Both checks give this same answer.
+const staleDirection = (active: Direction, usedVersion: number) =>
+  fail(
+    'STALE_DIRECTION',
+    `The project direction is now version ${active.version}, your work used version ${usedVersion}. ` +
+      'Read the direction below, check your work against it, then post again.',
+    { direction: active }
+  );
+
 const clean = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
 
 const toInt = (value: unknown) => {
@@ -259,15 +268,9 @@ export const postHandoff = tool('post-handoff', async (payload, accountId) => {
   const issue = await requireIssue(issueKey, attachmentIds.length > 0);
 
   // The pivot guard: work based on an old direction is rejected, not stored.
+  // This first check catches most old work early. The INSERT below checks again.
   const active = await activeDirection(issue.projectKey);
-  if (directionVersion !== active.version) {
-    return fail(
-      'STALE_DIRECTION',
-      `The project direction is now version ${active.version}, your work used version ${directionVersion}. ` +
-        'Read the direction below, check your work against it, then post again.',
-      { direction: active }
-    );
-  }
+  if (directionVersion !== active.version) return staleDirection(active, directionVersion);
 
   // Logical foreign key: the parent handoff must exist on the same issue.
   if (replyTo !== null) {
@@ -283,11 +286,18 @@ export const postHandoff = tool('post-handoff', async (payload, accountId) => {
     return fail('UNKNOWN_ATTACHMENT', `Not attached to ${issueKey}: ${unknown.join(', ')}. Call list-attachments.`);
   }
 
+  // The direction can change while this function is running, after the first
+  // check. Forge SQL has no transactions, so one more separate check would leave
+  // the same gap. Instead, the INSERT does the check itself: the inner SELECT
+  // finds the project's newest version (0 if none is set), and the row is only
+  // written if that is still the version this work was based on.
   const inserted = await sql
     .prepare<UpdateQueryResponse>(
       `INSERT INTO handoffs
          (project_key, issue_key, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         FROM (SELECT COALESCE(MAX(version), 0) AS version FROM directions WHERE project_key = ?) AS latest
+        WHERE latest.version = ?`
     )
     .bindParams(
       issue.projectKey,
@@ -299,9 +309,18 @@ export const postHandoff = tool('post-handoff', async (payload, accountId) => {
       summary,
       nextPrompt,
       status,
-      accountId
+      accountId,
+      // These two belong to the version check, not to the new row.
+      issue.projectKey,
+      directionVersion
     )
     .execute();
+
+  // No row written: the direction changed first. Return here, before any file is
+  // linked or the parent is closed.
+  if (Number(inserted.rows.affectedRows) === 0) {
+    return staleDirection(await activeDirection(issue.projectKey), directionVersion);
+  }
   const handoffId = Number(inserted.rows.insertId);
 
   // One statement per query and no cross-statement transaction: the handoff is
