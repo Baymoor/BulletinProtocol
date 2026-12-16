@@ -95,7 +95,7 @@ export const runMigration = async () => {
       return;
     } catch (error) {
       lastError = error;
-      console.error('Schema migration attempt failed:', error?.message);
+      console.error('Schema migration attempt failed:', error instanceof Error ? error.message : 'Unknown error');
       await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
     }
   }

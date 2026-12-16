@@ -191,7 +191,7 @@ modules:
 
 resources:
   - key: panel
-    path: src/frontend/index.jsx
+    path: src/frontend/index.tsx
 
 permissions:
   scopes:

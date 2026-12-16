@@ -1,13 +1,13 @@
-// Jira issue panel (UI Kit). Placeholder timeline so the app deploys and you
-// can see MCP writes land. The real design is yours to build on top.
-
 import React, { useEffect, useState } from 'react';
-import ForgeReconciler, { Heading, Inline, Lozenge, SectionMessage, Stack, Text } from '@forge/react';
-import { invoke } from '@forge/bridge';
+import ForgeReconciler, { Button, Heading, Inline, Lozenge, SectionMessage, Stack, Text } from '@forge/react';
+import { makeInvoke } from '@forge/bridge';
+import type { PanelData, PanelHandoff, PanelResolvers } from '../contracts';
 
-const STATUS_LOOK = { open: 'inprogress', blocked: 'removed', done: 'success' };
+const invoke = makeInvoke<PanelResolvers>();
 
-const Handoff = ({ handoff }) => (
+const STATUS_LOOK = { open: 'inprogress', blocked: 'removed', done: 'success' } as const;
+
+const Handoff = ({ handoff }: { handoff: PanelHandoff }) => (
   <Stack space="space.050">
     <Inline space="space.100" alignBlock="center">
       <Lozenge appearance={STATUS_LOOK[handoff.status] ?? 'default'}>{handoff.status}</Lozenge>
@@ -22,20 +22,29 @@ const Handoff = ({ handoff }) => (
 );
 
 const App = () => {
-  const [data, setData] = useState(null);
+  const [data, setData] = useState<PanelData | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const refresh = () => setAttempt(current => current + 1);
 
   useEffect(() => {
+    // Never let an earlier request restore protected content after a failed retry.
+    let active = true;
+    setRefreshing(true);
     invoke('getPanelData')
-      .then(setData)
-      .catch(() => setData({ ready: false }));
-  }, []);
+      .then(result => { if (active) setData(result); })
+      .catch(() => { if (active) setData({ ready: false }); })
+      .finally(() => { if (active) setRefreshing(false); });
+    return () => { active = false; };
+  }, [attempt]);
 
   if (!data) return <Text>Loading handoffs...</Text>;
 
   if (!data.ready) {
     return (
       <SectionMessage appearance="warning">
-        <Text>Bulletin Protocol is still setting up its database. Reload in a minute.</Text>
+        <Text>Unable to load this issue. Check your Jira access and app connection.</Text>
+        <Button isDisabled={refreshing} onClick={refresh}>Try again</Button>
       </SectionMessage>
     );
   }

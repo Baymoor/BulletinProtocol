@@ -1,22 +1,43 @@
-// The 4 MCP tools. Forge calls each handler with (payload, context) and passes
-// the returned JSON back to the AI client. Spec: see TOOLS.md.
-//
-// Security notes (hand-review these, they belong in the report):
-// - Every input comes from an LLM, so every input is validated here.
-// - from_ai is self-reported by the model. The server cannot verify which AI
-//   is calling. created_by (Atlassian accountId) is the only verified identity.
-// - Jira is read with asApp(): Atlassian documents that asUser() can fail for
-//   external MCP clients. asApp() does not apply the caller's Jira permissions.
-// - Forge SQL has no foreign keys, so relations are checked before each insert.
+// Forge invokes each action with model-supplied inputs and an invocation
+// context. Treat every input as untrusted, including the agent labels.
+import { sql, type UpdateQueryResponse } from '@forge/sql';
+import { AccessDenied, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access.ts';
+import type { Direction, HandoffStatus } from './contracts.ts';
 
-import api, { route } from '@forge/api';
-import { sql } from '@forge/sql';
+type Input = Record<string, unknown>;
+type Invocation = { principal?: { accountId?: string }; accountId?: string };
+
+interface DirectionRow {
+  version: number;
+  goal: string;
+  constraints_text: string | null;
+  agent_instructions: string | null;
+  pivot_reason: string | null;
+  created_at: string;
+}
+
+export interface HandoffRow {
+  id: number;
+  direction_version: number;
+  parent_id: number | null;
+  from_ai: string;
+  to_ai: string;
+  summary: string;
+  next_prompt: string;
+  status: HandoffStatus;
+  created_at: string;
+}
+
+interface ArtifactRow {
+  handoff_id: number;
+  attachment_id: string;
+  filename: string;
+  mime_type: string | null;
+}
 
 const PARTIES = ['claude', 'chatgpt', 'gemini', 'human'];
 const POST_STATUSES = ['open', 'blocked'];
 const LIST_STATUSES = ['open', 'blocked', 'done', 'all'];
-const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,31}$/;
-const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,31}-[1-9][0-9]{0,9}$/;
 const ATTACHMENT_ID = /^[0-9]{1,20}$/;
 const MAX_SUMMARY = 2000;
 const MAX_NEXT_PROMPT = 4000;
@@ -25,39 +46,48 @@ const MAX_LIMIT = 25;
 
 // ---------- helpers ----------
 
-const fail = (error, message, extra = {}) => ({ ok: false, error, message, ...extra });
+const fail = (error: string, message: string, extra: { direction?: Direction } = {}) =>
+  ({ ok: false as const, error, message, ...extra });
 
-const clean = (value) => (typeof value === 'string' ? value.trim() : '');
+const clean = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
 
-const toInt = (value) => {
+const toInt = (value: unknown) => {
   if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return NaN;
   const number = Number(value);
-  return Number.isInteger(number) ? number : NaN;
+  return Number.isSafeInteger(number) ? number : NaN;
 };
 
-const projectOf = (issueKey) => issueKey.slice(0, issueKey.lastIndexOf('-'));
-
-const query = async (statement, ...params) => {
-  const result = await sql.prepare(statement).bindParams(...params).execute();
-  return result.rows;
+// All values supplied by the caller go through Forge SQL parameter binding.
+const query = async <Row>(statement: string, ...params: (number | string | null)[]): Promise<Row[]> => {
+  const result = await sql.prepare<Row>(statement).bindParams(...params).execute();
+  return result.rows as Row[];
 };
 
-// Wraps a handler so an AI client always gets a readable JSON answer.
-const tool = (name, handler) => async (payload, context) => {
-  try {
-    return await handler(payload ?? {}, context ?? {});
-  } catch (error) {
-    console.error(`${name} failed:`, error?.code, error?.message);
-    if (/doesn't exist|does not exist|no such table/i.test(error?.message ?? '')) {
-      return fail('NOT_READY', 'The database is still being set up. Try again in a minute.');
+// Use Forge's execution context for the audit identity. The caller cannot
+// acquire rights by claiming to be "human" or choosing a recipient.
+const tool = <Result>(name: string, handler: (input: Input, accountId: string) => Promise<Result>) =>
+  async (payload: Input, context: Invocation) => {
+    try {
+      const accountId = clean(context?.principal?.accountId ?? context?.accountId);
+      if (!accountId) throw new AccessDenied();
+      return await handler(payload ?? {}, accountId);
+    } catch (error) {
+      if (error instanceof AccessDenied) {
+        return fail('ACCESS_DENIED', 'Check your Jira access and the app connection.');
+      }
+      // Avoid recording issue details, query parameters or credentials in logs.
+      console.error(name, error instanceof Error ? error.name : 'Unknown error');
+      if (error instanceof Error && /doesn't exist|does not exist|no such table/i.test(error.message)) {
+        return fail('NOT_READY', 'The database is still being set up. Try again in a minute.');
+      }
+      return fail('INTERNAL_ERROR', 'The request failed. Check app consent and try again.');
     }
-    return fail('INTERNAL_ERROR', 'The tool failed. The app owner can find details in the Forge logs.');
-  }
-};
+  };
 
-// The active direction is the highest version for the project. Version 0 = none set yet.
-export const activeDirection = async (projectKey) => {
-  const rows = await query(
+// Call only after Jira confirms access to this project or one of its issues.
+export const activeDirection = async (projectKey: string): Promise<Direction> => {
+  const rows = await query<DirectionRow>(
     `SELECT version, goal, constraints_text, agent_instructions, pivot_reason, created_at
        FROM directions
       WHERE project_key = ?
@@ -79,29 +109,6 @@ export const activeDirection = async (projectKey) => {
   };
 };
 
-// Reads the issue's project and attachment metadata from Jira. Returns null if not found.
-const fetchIssue = async (issueKey) => {
-  const response = await api
-    .asApp()
-    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=project,attachment`, {
-      headers: { Accept: 'application/json' },
-    });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Jira returned ${response.status} for ${issueKey}`);
-  const issue = await response.json();
-  return {
-    projectKey: issue.fields.project.key,
-    attachments: (issue.fields.attachment ?? []).map((file) => ({
-      attachment_id: String(file.id),
-      filename: file.filename,
-      mime_type: file.mimeType ?? null,
-      size_bytes: file.size ?? null,
-      created: file.created ?? null,
-      content_url: file.content ?? null,
-    })),
-  };
-};
-
 // ---------- tool 1: get-direction ----------
 
 export const getDirection = tool('get-direction', async (payload) => {
@@ -109,9 +116,10 @@ export const getDirection = tool('get-direction', async (payload) => {
   if (!PROJECT_KEY.test(projectKey)) {
     return fail('INVALID_INPUT', 'projectKey must be a Jira project key, for example CG.');
   }
+  await requireProject(projectKey);
   const direction = await activeDirection(projectKey);
   return {
-    ok: true,
+    ok: true as const,
     project_key: projectKey,
     direction,
     hint:
@@ -137,10 +145,12 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
     return fail('INVALID_INPUT', `status must be one of: ${LIST_STATUSES.join(', ')}.`);
   }
   const requested = toInt(payload.limit);
-  const limit = Number.isInteger(requested) ? Math.min(MAX_LIMIT, Math.max(1, requested)) : DEFAULT_LIMIT;
+  const limit = requested !== null && Number.isInteger(requested) ? Math.min(MAX_LIMIT, Math.max(1, requested)) : DEFAULT_LIMIT;
 
-  const conditions = ['issue_key = ?'];
-  const params = [issueKey];
+  // Anyone who can see this issue can read its handoffs. toAi only filters results.
+  const issue = await requireIssue(issueKey);
+  const conditions = ['issue_key = ?', 'project_key = ?'];
+  const params = [issueKey, issue.projectKey];
   if (toAi) {
     conditions.push('to_ai = ?');
     params.push(toAi);
@@ -151,7 +161,7 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
   }
 
   // limit is a validated integer between 1 and 25, so it is safe to inline.
-  const rows = await query(
+  const rows = await query<HandoffRow>(
     `SELECT id, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, status, created_at
        FROM handoffs
       WHERE ${conditions.join(' AND ')}
@@ -162,7 +172,7 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
 
   const ids = rows.map((row) => Number(row.id));
   const files = ids.length
-    ? await query(
+    ? await query<ArtifactRow>(
         `SELECT handoff_id, attachment_id, filename, mime_type
            FROM artifacts
           WHERE handoff_id IN (${ids.map(() => '?').join(', ')})`,
@@ -170,10 +180,10 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
       )
     : [];
 
-  const active = await activeDirection(projectOf(issueKey));
+  const active = await activeDirection(issue.projectKey);
 
   return {
-    ok: true,
+    ok: true as const,
     issue_key: issueKey,
     active_direction_version: active.version,
     handoffs: rows.map((row) => ({
@@ -200,7 +210,7 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
 
 // ---------- tool 3: post-handoff ----------
 
-export const postHandoff = tool('post-handoff', async (payload, context) => {
+export const postHandoff = tool('post-handoff', async (payload, accountId) => {
   const issueKey = clean(payload.issueKey).toUpperCase();
   const fromAi = clean(payload.fromAi).toLowerCase();
   const toAi = clean(payload.toAi).toLowerCase();
@@ -236,7 +246,7 @@ export const postHandoff = tool('post-handoff', async (payload, context) => {
   if (!POST_STATUSES.includes(status)) {
     return fail('INVALID_INPUT', `status must be one of: ${POST_STATUSES.join(', ')}.`);
   }
-  if (!Number.isInteger(directionVersion) || directionVersion < 0) {
+  if (directionVersion === null || !Number.isInteger(directionVersion) || directionVersion < 0) {
     return fail('INVALID_INPUT', 'directionVersion must be the version returned by get-direction.');
   }
   if (replyTo !== null && !(Number.isInteger(replyTo) && replyTo > 0)) {
@@ -246,8 +256,7 @@ export const postHandoff = tool('post-handoff', async (payload, context) => {
     return fail('INVALID_INPUT', 'attachmentIds must be comma-separated ids from list-attachments.');
   }
 
-  const issue = await fetchIssue(issueKey);
-  if (!issue) return fail('ISSUE_NOT_FOUND', `No Jira issue with key ${issueKey}.`);
+  const issue = await requireIssue(issueKey, attachmentIds.length > 0);
 
   // The pivot guard: work based on an old direction is rejected, not stored.
   const active = await activeDirection(issue.projectKey);
@@ -275,7 +284,7 @@ export const postHandoff = tool('post-handoff', async (payload, context) => {
   }
 
   const inserted = await sql
-    .prepare(
+    .prepare<UpdateQueryResponse>(
       `INSERT INTO handoffs
          (project_key, issue_key, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, status, created_by)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
@@ -290,7 +299,7 @@ export const postHandoff = tool('post-handoff', async (payload, context) => {
       summary,
       nextPrompt,
       status,
-      context.accountId ?? 'unknown'
+      accountId
     )
     .execute();
   const handoffId = Number(inserted.rows.insertId);
@@ -298,7 +307,7 @@ export const postHandoff = tool('post-handoff', async (payload, context) => {
   // One statement per query and no cross-statement transaction: the handoff is
   // written first, so the worst case is a brief with fewer file links.
   for (const id of attachmentIds) {
-    const file = issue.attachments.find((candidate) => candidate.attachment_id === id);
+    const file = issue.attachments.find((candidate) => candidate.attachment_id === id)!;
     await query(
       `INSERT INTO artifacts (handoff_id, issue_key, attachment_id, filename, mime_type, size_bytes)
        VALUES (?, ?, ?, ?, ?, ?)`,
@@ -316,7 +325,7 @@ export const postHandoff = tool('post-handoff', async (payload, context) => {
   }
 
   return {
-    ok: true,
+    ok: true as const,
     handoff_id: handoffId,
     issue_key: issueKey,
     from_ai: fromAi,
@@ -335,16 +344,15 @@ export const listAttachments = tool('list-attachments', async (payload) => {
   if (!ISSUE_KEY.test(issueKey)) {
     return fail('INVALID_INPUT', 'issueKey must be a Jira issue key, for example CG-12.');
   }
-  const issue = await fetchIssue(issueKey);
-  if (!issue) return fail('ISSUE_NOT_FOUND', `No Jira issue with key ${issueKey}.`);
+  const issue = await requireIssue(issueKey, true);
 
-  const links = await query(
+  const links = await query<Pick<ArtifactRow, 'handoff_id' | 'attachment_id'>>(
     'SELECT attachment_id, handoff_id FROM artifacts WHERE issue_key = ? ORDER BY handoff_id',
     issueKey
   );
 
   return {
-    ok: true,
+    ok: true as const,
     issue_key: issueKey,
     attachments: issue.attachments.map((file) => ({
       ...file,

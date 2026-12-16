@@ -84,7 +84,7 @@ When Codex picks up #42, it knows what to check, why it matters and where to fin
 
 ### Senders, versions and replies
 
-- **People and agents.** Each handoff has one sender and one intended recipient. Either role can be filled by a developer or an AI agent. The recipient label helps route work. It does not grant access.
+- **People and agents.** Each handoff has one sender and one intended recipient. Either role can be filled by a developer or an AI agent. The recipient is responsible for the next step. Anyone authorised to view the issue can read its handoffs. Choosing a recipient does not change Jira permissions.
 - **Direction history.** A handoff always records a version. At version `0` there is no saved direction to point to. From version `1` onward, the project and version together identify the direction used.
 - **Replies.** A handoff can answer one earlier handoff on the same issue. The reply has its own ID, version and next step. Following the replies shows how the work progressed.
 
@@ -142,7 +142,7 @@ This checks the sharing part of BR-01. A separate test with a user who lacks iss
 
 | Area | Current implementation | Work still to verify or build |
 | --- | --- | --- |
-| Handoffs | The [MCP tools](../../src/tools.js) support posting, listing, replying and checking direction versions. Listing queries stored handoffs by issue key without checking the caller's Jira access. | Verify cross-provider retrieval. Enforce and test issue access for both reads and writes. |
-| Steering | The [Jira panel](../../src/frontend/index.jsx) reads the current direction and recent handoffs. | Add the developer's direction editor and test a pivot during active work. |
+| Handoffs | The [MCP tools](../../src/tools.ts) support posting, listing, replying and checking direction versions. The backend checks Jira access as the caller before querying shared data. | Verify cross-provider retrieval. Verify allowed and denied reads and writes with separate Jira accounts. |
+| Steering | The [Jira panel](../../src/frontend/index.tsx) reads the current direction and recent handoffs. | Add the developer's direction editor and test a pivot during active work. |
 | Decisions | A blocked handoff can carry a question for the developer. | Verify how a developer responds. A blocked status alone cannot pause or restart an external agent. |
 | References | Handoffs can reference Jira attachments by ID. | Add and test links to external documents and commits. |

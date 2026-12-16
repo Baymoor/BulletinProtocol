@@ -4,8 +4,11 @@
   "private": true,
   "license": "MIT",
   "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-test-module-mocks --test test/*.test.ts",
+    "check": "npm run typecheck && npm test",
     "lint": "forge lint",
-    "deploy": "forge deploy",
+    "deploy": "forge deploy --non-interactive --environment development",
     "tunnel": "forge tunnel"
   },
   "dependencies": {
@@ -16,5 +19,10 @@
     "@forge/resolver": "^2.0.2",
     "@forge/sql": "^4.0.12",
     "react": "^18.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^18.3.23",
+    "typescript": "^5.9.3"
   }
 }

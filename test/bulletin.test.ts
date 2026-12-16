@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, mock, test } from 'node:test';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+
+// Replace only the Forge platform boundary. The app still executes its own
+// query text, key validation, permission checks, version guard and resolver.
+let database: DatabaseSync;
+let jiraStatus: number;
+let canonicalKey: string | undefined;
+let statements: number;
+const actor = { principal: { accountId: 'alice' } };
+const colleague = { principal: { accountId: 'bob' } };
+const issue = { issueKey: 'CG-8' };
+const handoff = {
+  ...issue, directionVersion: 0, fromAi: 'claude', toAi: 'gemini',
+  summary: "Checked the draft's headings.", nextPrompt: 'Review the diagram.',
+};
+
+async function requestJira(path: string) {
+  const match = /^\/rest\/api\/3\/(issue|project)\/([A-Z0-9_-]+)(?:\?.*)?$/.exec(path);
+  assert.ok(match, path);
+  const key = canonicalKey ?? match[2];
+  const body = match[1] === 'project' ? { key } : {
+    key, fields: {
+      project: { key: key.split('-')[0] },
+      attachment: path.includes('attachment') ? [{ id: '18', filename: 'diagram.png' }] : [],
+    },
+  };
+  return Response.json(body, { status: jiraStatus });
+}
+
+const prepare = (sql: string) => ({
+  bindParams: (...args: SQLInputValue[]) => ({
+    execute: async () => {
+      statements++;
+      const statement = database.prepare(sql);
+      if (/^\s*SELECT/i.test(sql)) return { rows: statement.all(...args) };
+      const result = statement.run(...args);
+      return { rows: { insertId: result.lastInsertRowid, affectedRows: result.changes } };
+    },
+  }),
+});
+
+mock.module('@forge/api', { exports: { asUser: () => ({ requestJira }), route: String.raw } });
+mock.module('@forge/sql', { exports: {
+  sql: { prepare },
+  migrationRunner: { enqueue() { return this; } },
+} });
+mock.module('@forge/events', { exports: { Queue: class {} } });
+
+const { CREATE_ARTIFACTS, CREATE_DIRECTIONS, CREATE_HANDOFFS } = await import('../src/schema.ts');
+const { getDirection, listHandoffs, postHandoff, listAttachments } = await import('../src/tools.ts');
+const { handler } = await import('../src/resolvers.ts');
+
+beforeEach(() => {
+  jiraStatus = 200;
+  statements = 0;
+  canonicalKey = undefined;
+  database = new DatabaseSync(':memory:');
+  // Run the app's DDL with SQLite's primary key syntax and without MySQL's
+  // inline secondary indexes. A real Forge deployment still needs its own test.
+  for (const ddl of [CREATE_DIRECTIONS, CREATE_HANDOFFS, CREATE_ARTIFACTS]) {
+    database.exec(ddl
+      .replace('BIGINT', 'INTEGER')
+      .replace('AUTO_INCREMENT ', '')
+      .replace(/UNIQUE KEY \w+/g, 'UNIQUE')
+      .replace(/,\s*KEY idx_[^()]+\([^)]*\)/g, ''));
+  }
+});
+afterEach(() => database.close());
+
+const panel = (projectKey = 'CG') => handler({
+  call: { functionKey: 'getPanelData' },
+  context: { extension: { issue: { key: 'CG-8' }, project: { key: projectKey } } },
+}, actor);
+
+test('CG-8: an unset project returns v0 and a reader can retrieve the exact handoff', async () => {
+  const direction = await getDirection({ projectKey: 'cg' }, actor);
+  assert.ok(direction.ok);
+  assert.equal(direction.direction.version, 0);
+  const sent = await postHandoff({ ...handoff, accountId: 'fake' }, actor);
+  assert.ok(sent.ok);
+  const received = await listHandoffs(issue, colleague);
+  assert.ok(received.ok);
+  assert.equal(received.handoffs.length, 1);
+  const [message] = received.handoffs;
+  assert.equal(message.id, sent.handoff_id);
+  assert.equal(message.summary, handoff.summary);
+  assert.equal(message.next_prompt, handoff.nextPrompt);
+  assert.equal(message.direction_version, handoff.directionVersion);
+  assert.equal(message.to_ai, handoff.toAi);
+  assert.equal(database.prepare('SELECT created_by FROM handoffs').get()?.created_by, 'alice');
+});
+
+test('CG-8: recipient filters narrow results, and issue histories stay separate', async () => {
+  assert.ok((await postHandoff(handoff, actor)).ok);
+  for (const filter of [{ ...issue, toAi: 'human' }, { issueKey: 'CG-9' }]) {
+    const result = await listHandoffs(filter, colleague);
+    assert.ok(result.ok);
+    assert.deepEqual(result.handoffs, []);
+  }
+  const reply = await postHandoff({ ...handoff, issueKey: 'CG-9', replyTo: 1 }, actor);
+  assert.ok(!reply.ok);
+  assert.equal(reply.error, 'UNKNOWN_HANDOFF');
+});
+
+test('N2: user identity must come from the Forge invocation, never an input or a label', async () => {
+  const result = await postHandoff({ ...handoff, accountId: 'alice', fromAi: 'human' }, {});
+  assert.ok(!result.ok);
+  assert.equal(result.error, 'ACCESS_DENIED');
+  assert.equal(statements, 0);
+});
+
+for (const status of [401, 403, 404, 503]) {
+  test(`N2: Jira HTTP ${status} prevents all SQL access through MCP and the panel`, async () => {
+    jiraStatus = status;
+    const calls = [
+      getDirection({ projectKey: 'CG' }, actor),
+      listHandoffs(issue, actor),
+      postHandoff(handoff, actor),
+      listAttachments(issue, actor),
+    ];
+    for (const result of await Promise.all(calls)) {
+      assert.ok(!result.ok);
+      assert.equal(result.error, status === 503 ? 'INTERNAL_ERROR' : 'ACCESS_DENIED');
+      assert.ok(!('direction' in result));
+    }
+    assert.deepEqual(await panel(), { ready: false });
+    assert.equal(statements, 0);
+  });
+}
+
+test('N2: reject a moved Jira issue and mismatched panel project before SQL', async () => {
+  canonicalKey = 'ZZ-1';
+  const moved = await listHandoffs(issue, actor);
+  assert.ok(!moved.ok);
+  assert.equal(moved.error, 'ACCESS_DENIED');
+  canonicalKey = undefined;
+  assert.deepEqual(await panel('XX'), { ready: false });
+  assert.equal(statements, 0);
+});
+
+test('CG-10: reject a stale reply without closing the parent, then accept the corrected reply', async () => {
+  const parent = await postHandoff(handoff, actor);
+  assert.ok(parent.ok);
+  database.prepare('INSERT INTO directions (project_key, version, goal, created_by) VALUES (?, ?, ?, ?)')
+    .run('CG', 1, 'Review links only', 'alice');
+  const reply = { ...handoff, replyTo: parent.handoff_id, fromAi: 'gemini', toAi: 'claude' };
+  for (const directionVersion of [0, 2]) {
+    const rejected = await postHandoff({ ...reply, directionVersion }, colleague);
+    assert.ok(!rejected.ok);
+    assert.equal(rejected.error, 'STALE_DIRECTION');
+    assert.equal(rejected.direction?.version, 1);
+  }
+  const messages = await listHandoffs({ ...issue, status: 'all' }, actor);
+  assert.ok(messages.ok);
+  assert.equal(messages.handoffs.length, 1);
+  assert.equal(messages.handoffs[0].status, 'open');
+  assert.equal(messages.handoffs[0].pre_pivot, true);
+  assert.ok((await postHandoff({ ...reply, directionVersion: 1 }, colleague)).ok);
+  const done = await listHandoffs({ ...issue, status: 'done' }, actor);
+  assert.ok(done.ok);
+  assert.equal(done.handoffs[0].id, parent.handoff_id);
+});
+
+test('CG-11/12: the panel shows a blocked question even though the default MCP filter is open', async () => {
+  const result = await postHandoff({ ...handoff, toAi: 'human', status: 'blocked' }, actor);
+  assert.ok(result.ok);
+  const view = await panel();
+  assert.ok(view && typeof view === 'object' && 'handoffs' in view && Array.isArray(view.handoffs));
+  assert.equal(view.handoffs[0].status, 'blocked');
+  assert.equal(view.handoffs[0].nextPrompt, handoff.nextPrompt);
+  const open = await listHandoffs(issue, actor);
+  assert.ok(open.ok);
+  assert.deepEqual(open.handoffs, []);
+});
+
+test('CG-13: reject an unknown attachment before posting and link a known one once', async () => {
+  const invalid = await postHandoff({ ...handoff, attachmentIds: '35' }, actor);
+  assert.ok(!invalid.ok);
+  assert.equal(invalid.error, 'UNKNOWN_ATTACHMENT');
+  const sent = await postHandoff({ ...handoff, attachmentIds: '18,18' }, actor);
+  assert.ok(sent.ok);
+  assert.equal(sent.attachments_linked, 1);
+  const files = await listAttachments(issue, colleague);
+  assert.ok(files.ok);
+  assert.deepEqual(files.attachments[0].handoff_ids, [sent.handoff_id]);
+});
+
+test('CG-8: invalid version inputs cannot turn into a valid v0', async () => {
+  for (const directionVersion of [false, null, [], ' ', -1, 0.1]) {
+    const result = await postHandoff({ ...handoff, directionVersion }, actor);
+    assert.ok(!result.ok);
+    assert.equal(result.error, 'INVALID_INPUT');
+  }
+  assert.equal(statements, 0);
+});
