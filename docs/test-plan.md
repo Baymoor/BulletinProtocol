@@ -1,0 +1,52 @@
+# How to verify Bulletin Protocol
+
+Before each change, choose one [story or quality target](requirements.md), an example that should succeed and the most costly failure to prevent. Record what you expect before running the check. Keep the case ID when a defect is fixed so the comparison uses the same inputs.
+
+## Test levels
+
+Use the V-model's relationship between design decisions and tests inside each iteration. A passing test at one level leaves the checks at the other levels open.
+
+| Starting point | Check | Evidence |
+| --- | --- | --- |
+| Code and input rules | Component tests with Node's test runner | A field accepts its exact limit and rejects one more character. Mocked UI Kit callbacks preserve the draft. |
+| Interfaces and data model | Local integration tests | The real handlers and resolver exchange rows through SQLite. The suite substitutes Jira responses, the Forge SQL driver and parts of the SQL dialect. |
+| Architecture and external systems | System and system integration tests | Run the deployed app in Jira, then test the client → MCP → Forge SQL → Jira panel path with independent client sessions. |
+| User need and acceptance criteria | Developer walkthrough | The intended user tries the task, records the outcome and decides whether it solves the original problem. Record self-evaluation separately from independent feedback. |
+
+Run [the automated checks](testing.md) first. Use a disposable project and synthetic issues for the live cases. Record the deployed revision, test date, roles and client versions. Keep prompts, screenshots and logs free of credentials and personal information. Mark missing preconditions as **blocked**.
+
+## Cases to repeat
+
+| ID | Automated evidence | Live check and expected result |
+| --- | --- | --- |
+| CG-7 · feasibility | The local suite cannot establish a working MCP connection. | Authenticate a client. Call `get-direction` with a project key and `list-handoffs` with a visible issue key. Both return structured results. Empty history is valid. |
+| CG-8 / N1 · exchange | [Handler and panel tests](../test/bulletin.test.ts) compare IDs, versions, summaries and next steps. | Run the blind exchange below in both directions. Each client retrieves the other provider's values without a shared context file. |
+| CG-9 · steering | Seeding a direction in a fixture exercises readers only. | Open two owner tabs on v3. Save a pivot with a reason from one tab. The other save must show v4 and retain its draft. Verify one new version, preserved v3 and a fresh agent read of v4. |
+| CG-10 / N3 · outdated work | [Ordered pivots and insert-time tests](../test/bulletin.test.ts) force an edit between the initial read and insert. | Repeat the ordered pivot below ten times. Require ten rejections, zero accepted stale rows and zero prematurely closed parents. Record true simultaneous saves separately. |
+| CG-11 / N5 · visibility | [Panel tests](../test/direction-overview.test.ts) exercise empty, active and historical states with UI Kit doubles. | Check an empty project, then a populated issue. Confirm goal, version and pre-pivot labels after refresh. Separately time three pivots with the panel already open and untouched. N5 requires each update within 10 seconds. Manual refresh cannot satisfy N5. |
+| CG-12 · decision | Verify the blocked question, input boundaries and preservation of the draft on error. | Address a blocked question to a human. Answer in Jira. The agent retrieves the decision and next step, the parent is done and the Jira workflow status is unchanged. Check the reply after a reload. |
+| CG-13 · references | Try an unknown attachment ID and a repeated valid ID. The first is rejected and the second creates one link. | Link a synthetic attachment. A second authorised client reads the same ID and filename, then opens the file with its own tools. Record inaccessible content separately from missing metadata. |
+| N2 · access | Simulate missing identity, a moved issue and denied access to one issue in a visible project. | Use a separate account. Verify a visible control issue first. On a restricted issue, deny listing, posting and attachment lookup. With project access removed, also deny direction reads. Try a direction edit as a non-owner. Compare history before and after each denial as an authorised user. |
+| N4 · persistence | Repeated reads in one database return five distinct accepted records. | Record five accepted IDs and their contents. Disconnect and reconnect, list again with the same filters and confirm each ID, version, summary and next step exactly once. |
+
+### Blind exchange
+
+1. Client A reads the direction and posts a unique synthetic summary and next step. The tester records the result privately.
+2. Start a fresh session with provider B. Give it only the issue key and the instruction to list handoffs. Keep the expected ID and message out of its prompt and files.
+3. Compare ID, summary, direction version and next step with the sender's record and the Jira panel. Reverse the roles with a different example. Record both results separately.
+
+### Ordered pivot
+
+1. Create an open parent under version *n*. Keep the ID and draft a reply using *n*.
+2. Finish a pivot to *n + 1*. Submit the original draft under *n*. Expect `STALE_DIRECTION` and the current direction.
+3. List all statuses and check for the unchanged open parent and absence of the stale reply. Review the new goal, then send a revised reply. Expect one new reply and a closed parent.
+
+## Result record
+
+Use one row per trial. Preserve the failed row and add a new row after a fix. An automated pass cannot substitute for a user decision.
+
+| Case and trial | Revision, environment, role | Input and expected result | Observed result and evidence | Pass, fail or blocked | Fix and retest ID |
+| --- | --- | --- | --- | --- | --- |
+| | | | | | |
+
+For acceptance, ask the developer to resume an interrupted task using only the issue. Have them identify the current goal, say which earlier work still applies and respond to a blocked question. Record any help needed, their verdict and the change they would prioritise.
