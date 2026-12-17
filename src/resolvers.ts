@@ -2,9 +2,9 @@
 
 import { makeResolver, type Request } from '@forge/resolver';
 import { sql } from '@forge/sql';
-import { activeDirection, type HandoffRow } from './tools';
-import { requireIssue } from './access';
-import type { PanelData, PanelResolvers } from './contracts';
+import { activeDirection, recordDecision, type HandoffRow } from './tools';
+import { isProjectLead, requireIssue } from './access';
+import type { DecisionInput, DecisionResult, PanelData, PanelResolvers } from './contracts';
 
 async function getPanelData({ context }: Request): Promise<PanelData> {
   const issueKey: unknown = context.extension?.issue?.key;
@@ -32,8 +32,13 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
       .bindParams(issueKey, projectKey)
       .execute();
 
+    // A project lookup is only necessary for a pending decision. If the lead
+    // cannot be determined the issue remains readable but answers stay disabled.
+    const hasQuestion = result.rows.some(row => row.status === 'blocked' && row.to_ai === 'human');
+    const canAnswer = hasQuestion && await isProjectLead(projectKey, context.accountId).catch(() => false);
     return {
       ready: true,
+      canAnswer,
       direction,
       handoffs: result.rows.map((row) => ({
         id: Number(row.id),
@@ -54,4 +59,24 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
   }
 }
 
-export const handler = makeResolver<PanelResolvers>({ getPanelData });
+async function answerDecision({ context, payload }: Request<DecisionInput>): Promise<DecisionResult> {
+  const issueKey: unknown = context.extension?.issue?.key;
+  const projectKey: unknown = context.extension?.project?.key;
+  if (!context.accountId || typeof issueKey !== 'string' || typeof projectKey !== 'string'
+      || issueKey.split('-')[0] !== projectKey) {
+    return { ok: false, error: 'ACCESS_DENIED', message: 'Open the question on its Jira issue.' };
+  }
+
+  // Never forward the entire bridge payload. Only the four editable fields
+  // cross this boundary. Jira rechecks access and the lead before any SQL.
+  const result = await recordDecision({
+    issueKey,
+    replyTo: payload.handoffId,
+    directionVersion: payload.directionVersion,
+    summary: payload.decision,
+    nextPrompt: payload.nextStep,
+  }, { accountId: context.accountId });
+  return result.ok ? { ok: true, handoff_id: result.handoff_id } : result;
+}
+
+export const handler = makeResolver<PanelResolvers>({ getPanelData, answerDecision });

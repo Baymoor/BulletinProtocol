@@ -31,6 +31,7 @@ export interface DirectionOverviewProps {
   handoffs: PanelHandoff[];
   refreshing: boolean;
   onRefresh: () => void;
+  onAnswer?: (question: PanelHandoff) => void;
 }
 
 // Map each domain handoff status to an Atlassian Design System Lozenge appearance.
@@ -128,7 +129,10 @@ function DirectionField({ label, value }: { label: string; value: string }) {
 }
 
 // Renders a single handoff card in the issue timeline.
-function HandoffCard({ handoff }: { handoff: PanelHandoff }) {
+function HandoffCard({ handoff, onAnswer }: {
+  handoff: PanelHandoff;
+  onAnswer?: DirectionOverviewProps['onAnswer'];
+}) {
   const needsHumanDecision = isHumanDecisionRequest(handoff);
   const historicalGoal = handoff.prePivot ? nonEmpty(handoff.directionGoal) : null;
   const createdAt = nonEmpty(handoff.createdAt);
@@ -178,6 +182,12 @@ function HandoffCard({ handoff }: { handoff: PanelHandoff }) {
           <Text>{handoff.nextPrompt}</Text>
         </Stack>
 
+        {needsHumanDecision && onAnswer && (
+          <Button testId={`answer-${handoff.id}`} onClick={() => onAnswer(handoff)}>
+            Answer question
+          </Button>
+        )}
+
         {/* Preserve context for pre-pivot handoffs by showing the earlier goal they worked under */}
         {historicalGoal && (
           <Text size="small" color="color.text.subtle">
@@ -190,7 +200,7 @@ function HandoffCard({ handoff }: { handoff: PanelHandoff }) {
 }
 
 // Main CG-11 Direction Board overview component.
-function DirectionOverview({ direction, handoffs, refreshing, onRefresh }: DirectionOverviewProps) {
+function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onAnswer }: DirectionOverviewProps) {
   const goal = nonEmpty(direction.goal);
   const constraints = nonEmpty(direction.constraints);
   const agentInstructions = nonEmpty(direction.agent_instructions);
@@ -327,7 +337,7 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh }: Direc
         ) : (
           <Stack space="space.100">
             {handoffs.map((handoff) => (
-              <HandoffCard key={handoff.id} handoff={handoff} />
+              <HandoffCard key={handoff.id} handoff={handoff} onAnswer={refreshing ? undefined : onAnswer} />
             ))}
           </Stack>
         )}

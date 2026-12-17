@@ -42,6 +42,7 @@ export interface DecisionFormProps {
   onDecisionChange: (value: string) => void;
   onNextStepChange: (value: string) => void;
   saving: boolean;
+  needsReview?: boolean;
   error: string | null;
   onSubmit: () => void;
   onCancel: () => void;
@@ -154,6 +155,7 @@ function DecisionForm({
   onDecisionChange,
   onNextStepChange,
   saving,
+  needsReview = false,
   error,
   onSubmit,
   onCancel,
@@ -167,7 +169,7 @@ function DecisionForm({
     handoff.summary.trim().length > 0 ? handoff.summary : 'No summary provided.';
 
   // Guard both UI disable state and programmatic submissions against invalid or duplicate saves.
-  const canSubmit = !saving && validation.valid;
+  const canSubmit = !saving && !needsReview && validation.valid;
 
   const decisionFieldId = `decision-input-${handoff.id}`;
   const nextStepFieldId = `next-step-input-${handoff.id}`;

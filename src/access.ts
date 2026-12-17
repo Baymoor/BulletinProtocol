@@ -33,12 +33,20 @@ async function readAsCaller<T>(path: Route): Promise<T> {
   return response.json();
 }
 
-export async function requireProject(projectKey: string): Promise<void> {
+export async function requireProject(projectKey: string) {
   if (!PROJECT_KEY.test(projectKey)) throw new AccessDenied();
-  const project = await readAsCaller<{ key: string }>(route`/rest/api/3/project/${projectKey}`);
+  const project = await readAsCaller<{ key: string; lead?: { accountId?: string } }>(route`/rest/api/3/project/${projectKey}`);
   // Jira may redirect an old key. Never apply permission for the new key
   // to records that are still indexed by the old one.
   if (project?.key !== projectKey) throw new AccessDenied();
+  return project;
+}
+
+// A lead can be reassigned in Jira. Check it as the signed-in user on every
+// decision, even if the panel already showed the Answer button when it loaded.
+export async function isProjectLead(projectKey: string, accountId: string): Promise<boolean> {
+  const project = await requireProject(projectKey);
+  return Boolean(accountId) && project.lead?.accountId === accountId;
 }
 
 export async function requireIssue(issueKey: string, includeAttachments = false) {

@@ -1,8 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import ForgeReconciler, { Button, SectionMessage, Text } from '@forge/react';
+import React, { useEffect, useRef, useState } from 'react';
+import ForgeReconciler, { Button, SectionMessage, Stack, Text } from '@forge/react';
 import { makeInvoke } from '@forge/bridge';
-import type { PanelData, PanelResolvers } from '../contracts';
+import type { Direction, PanelData, PanelHandoff, PanelResolvers } from '../contracts';
 import DirectionOverview from './DirectionOverview';
+import DecisionForm from './DecisionForm';
+
+interface Draft {
+  question: PanelHandoff;
+  base: Direction;
+  decision: string;
+  nextStep: string;
+}
 
 const invoke = makeInvoke<PanelResolvers>();
 
@@ -10,6 +18,12 @@ const App = () => {
   const [data, setData] = useState<PanelData | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [newDirection, setNewDirection] = useState<Direction | null>(null);
+  // A second click can arrive before the first state update is rendered.
+  const submitting = useRef(false);
   const refresh = () => setAttempt(current => current + 1);
 
   useEffect(() => {
@@ -23,6 +37,42 @@ const App = () => {
     return () => { active = false; };
   }, [attempt]);
 
+  const closeDraft = () => {
+    setDraft(null);
+    setError(null);
+    setNewDirection(null);
+    setData(null);
+    refresh();
+  };
+
+  const submit = async () => {
+    if (!draft || submitting.current || newDirection) return;
+    submitting.current = true;
+    setSaving(true);
+    setError(null);
+    try {
+      const result = await invoke('answerDecision', {
+        handoffId: draft.question.id,
+        directionVersion: draft.base.version,
+        decision: draft.decision,
+        nextStep: draft.nextStep,
+      });
+      if (result.ok) {
+        closeDraft();
+      } else if (result.error === 'STALE_DIRECTION' && result.direction) {
+        // Preserve the draft. Only the developer can adopt the new version.
+        setNewDirection(result.direction);
+      } else {
+        setError(result.message);
+      }
+    } catch {
+      setError('Could not confirm the save. Check the issue history before retrying.');
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+    }
+  };
+
   if (!data) return <Text>Loading handoffs...</Text>;
 
   if (!data.ready) {
@@ -34,12 +84,50 @@ const App = () => {
     );
   }
 
+  if (draft) {
+    const direction = newDirection ?? draft.base;
+    return (
+      <Stack space="space.150">
+        <SectionMessage appearance={newDirection ? 'warning' : 'information'}>
+          {newDirection && <Text>The direction changed. Review the new goal before sending your draft.</Text>}
+          <Text>Direction v{direction.version} · {direction.goal ?? 'No goal set'}</Text>
+          {direction.constraints && <Text>{direction.constraints}</Text>}
+          {direction.agent_instructions && <Text>{direction.agent_instructions}</Text>}
+          {direction.pivot_reason && <Text>{direction.pivot_reason}</Text>}
+          {newDirection && (
+            <Button onClick={() => {
+              setDraft({ ...draft, base: newDirection });
+              setNewDirection(null);
+            }}>
+              Review my draft against v{newDirection.version}
+            </Button>
+          )}
+        </SectionMessage>
+        <DecisionForm
+          handoff={{ ...draft.question, prePivot: draft.question.directionVersion < direction.version }}
+          decision={draft.decision}
+          nextStep={draft.nextStep}
+          onDecisionChange={decision => setDraft({ ...draft, decision })}
+          onNextStepChange={nextStep => setDraft({ ...draft, nextStep })}
+          saving={saving}
+          needsReview={Boolean(newDirection)}
+          error={error}
+          onSubmit={submit}
+          onCancel={closeDraft}
+        />
+      </Stack>
+    );
+  }
+
   return (
     <DirectionOverview
       direction={data.direction}
       handoffs={data.handoffs}
       refreshing={refreshing}
       onRefresh={refresh}
+      onAnswer={data.canAnswer ? question => setDraft({
+        question, base: data.direction, decision: '', nextStep: '',
+      }) : undefined}
     />
   );
 };

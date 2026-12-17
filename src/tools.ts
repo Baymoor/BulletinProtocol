@@ -1,7 +1,7 @@
 // Forge invokes each action with model-supplied inputs and an invocation
 // context. Treat every input as untrusted, including the agent labels.
 import { sql, type UpdateQueryResponse } from '@forge/sql';
-import { AccessDenied, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access';
+import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access';
 import type { Direction, HandoffStatus } from './contracts';
 
 type Input = Record<string, unknown>;
@@ -219,10 +219,18 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
 
 // ---------- tool 3: post-handoff ----------
 
-export const postHandoff = tool('post-handoff', async (payload, accountId) => {
+// Only the panel resolver calls recordDecision. The MCP manifest exposes
+// postHandoff. No value in an untrusted payload can switch these entry points.
+export const postHandoff = tool('post-handoff', (payload, accountId) =>
+  writeHandoff(payload, accountId, 'mcp'));
+export const recordDecision = tool('answer-decision', (payload, accountId) =>
+  writeHandoff(payload, accountId, 'panel'));
+
+async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | 'panel') {
+  const decision = origin === 'panel';
   const issueKey = clean(payload.issueKey).toUpperCase();
-  const fromAi = clean(payload.fromAi).toLowerCase();
-  const toAi = clean(payload.toAi).toLowerCase();
+  const fromAi = decision ? 'human' : clean(payload.fromAi).toLowerCase();
+  let toAi = clean(payload.toAi).toLowerCase();
   const summary = clean(payload.summary);
   const nextPrompt = clean(payload.nextPrompt);
   const status = clean(payload.status).toLowerCase() || 'open';
@@ -240,7 +248,7 @@ export const postHandoff = tool('post-handoff', async (payload, accountId) => {
   if (!ISSUE_KEY.test(issueKey)) {
     return fail('INVALID_INPUT', 'issueKey must be a Jira issue key, for example CG-12.');
   }
-  if (!PARTIES.includes(fromAi) || !PARTIES.includes(toAi)) {
+  if (!PARTIES.includes(fromAi) || (!decision && !PARTIES.includes(toAi))) {
     return fail('INVALID_INPUT', `fromAi and toAi must each be one of: ${PARTIES.join(', ')}.`);
   }
   if (!summary || summary.length > MAX_SUMMARY) {
@@ -258,7 +266,7 @@ export const postHandoff = tool('post-handoff', async (payload, accountId) => {
   if (directionVersion === null || !Number.isInteger(directionVersion) || directionVersion < 0) {
     return fail('INVALID_INPUT', 'directionVersion must be the version returned by get-direction.');
   }
-  if (replyTo !== null && !(Number.isInteger(replyTo) && replyTo > 0)) {
+  if (replyTo === null ? decision : !(Number.isInteger(replyTo) && replyTo > 0)) {
     return fail('INVALID_INPUT', 'replyTo must be a handoff id from list-handoffs.');
   }
   if (attachmentIds.some((id) => !ATTACHMENT_ID.test(id))) {
@@ -267,6 +275,8 @@ export const postHandoff = tool('post-handoff', async (payload, accountId) => {
 
   const issue = await requireIssue(issueKey, attachmentIds.length > 0);
 
+  if (decision && !(await isProjectLead(issue.projectKey, accountId))) throw new AccessDenied();
+
   // The pivot guard: work based on an old direction is rejected, not stored.
   // This first check catches most old work early. The INSERT below checks again.
   const active = await activeDirection(issue.projectKey);
@@ -274,9 +284,19 @@ export const postHandoff = tool('post-handoff', async (payload, accountId) => {
 
   // Logical foreign key: the parent handoff must exist on the same issue.
   if (replyTo !== null) {
-    const parent = await query('SELECT id FROM handoffs WHERE id = ? AND issue_key = ?', replyTo, issueKey);
-    if (parent.length === 0) {
+    const [parent] = await query<Pick<HandoffRow, 'from_ai' | 'to_ai' | 'status'>>(
+      'SELECT from_ai, to_ai, status FROM handoffs WHERE id = ? AND issue_key = ? AND project_key = ?',
+      replyTo, issueKey, issue.projectKey
+    );
+    if (!parent) {
       return fail('UNKNOWN_HANDOFF', `Handoff ${replyTo} does not exist on ${issueKey}. Call list-handoffs.`);
+    }
+    const needsHuman = parent.status === 'blocked' && parent.to_ai === 'human';
+    if (decision) {
+      if (!needsHuman) return fail('NOT_PENDING', 'This question is no longer waiting for a decision.');
+      toAi = parent.from_ai;
+    } else if (needsHuman) {
+      return fail('HUMAN_DECISION_REQUIRED', 'The project lead must answer this question in the Jira panel.');
     }
   }
 
@@ -291,13 +311,20 @@ export const postHandoff = tool('post-handoff', async (payload, accountId) => {
   // the same gap. Instead, the INSERT does the check itself: the inner SELECT
   // finds the project's newest version (0 if none is set), and the row is only
   // written if that is still the version this work was based on.
+  // Recheck the pending question in the insert. A previous reply may already
+  // be stored even if the separate parent update has not finished. Only
+  // these constant SQL fragments vary between the two entry points.
+  const pendingQuestion = decision ? `
+         JOIN handoffs AS question ON question.id = ? AND question.issue_key = ?
+           AND question.status = 'blocked' AND question.to_ai = 'human'
+         LEFT JOIN handoffs AS answer ON answer.parent_id = question.id` : '';
   const inserted = await sql
     .prepare<UpdateQueryResponse>(
       `INSERT INTO handoffs
          (project_key, issue_key, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, status, created_by)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-         FROM (SELECT COALESCE(MAX(version), 0) AS version FROM directions WHERE project_key = ?) AS latest
-        WHERE latest.version = ?`
+         FROM (SELECT COALESCE(MAX(version), 0) AS version FROM directions WHERE project_key = ?) AS latest${pendingQuestion}
+        WHERE latest.version = ?${decision ? ' AND answer.id IS NULL' : ''}`
     )
     .bindParams(
       issue.projectKey,
@@ -310,16 +337,20 @@ export const postHandoff = tool('post-handoff', async (payload, accountId) => {
       nextPrompt,
       status,
       accountId,
-      // These two belong to the version check, not to the new row.
+      // Bind the parameters of the direction and optional decision checks.
       issue.projectKey,
+      ...(decision ? [replyTo, issueKey] : []),
       directionVersion
     )
     .execute();
 
-  // No row written: the direction changed first. Return here, before any file is
-  // linked or the parent is closed.
+  // Do not link attachments or close the parent on either conflict.
   if (Number(inserted.rows.affectedRows) === 0) {
-    return staleDirection(await activeDirection(issue.projectKey), directionVersion);
+    const current = await activeDirection(issue.projectKey);
+    if (decision && current.version === directionVersion) {
+      return fail('NOT_PENDING', 'Another answer was saved. Refresh the issue to review it.');
+    }
+    return staleDirection(current, directionVersion);
   }
   const handoffId = Number(inserted.rows.insertId);
 
@@ -354,7 +385,7 @@ export const postHandoff = tool('post-handoff', async (payload, accountId) => {
     closed_handoff_id: replyTo,
     attachments_linked: attachmentIds.length,
   };
-});
+}
 
 // ---------- tool 4: list-attachments ----------
 

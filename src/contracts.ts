@@ -26,6 +26,21 @@ export interface PanelHandoff {
 
 export type PanelData =
   | { ready: false }
-  | { ready: true; direction: Direction; handoffs: PanelHandoff[] };
+  | { ready: true; canAnswer: boolean; direction: Direction; handoffs: PanelHandoff[] };
 
-export type PanelResolvers = { getPanelData: () => PanelData };
+// The panel never chooses the project, issue, sender or recipient of a decision.
+export type DecisionInput = {
+  handoffId: number;
+  directionVersion: number;
+  decision: string;
+  nextStep: string;
+};
+
+export type DecisionResult =
+  | { ok: true; handoff_id: number }
+  | { ok: false; error: string; message: string; direction?: Direction };
+
+export type PanelResolvers = {
+  getPanelData: () => PanelData;
+  answerDecision: (input: DecisionInput) => DecisionResult;
+};

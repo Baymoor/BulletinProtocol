@@ -556,3 +556,14 @@ test('CG-12: cancel button has type button and invokes onCancel without submitti
   assert.equal(state.getCancelCalls(), 1);
   assert.equal(state.getSubmitCalls(), 0);
 });
+
+test('CG-12: a new direction disables sending but keeps the draft editable until review', () => {
+  const state = makeProps({ decision: 'Keep my answer.', nextStep: 'Check the plan.', needsReview: true });
+  const tree = render(state.props);
+  assert.equal(findByTestId(tree, 'decision-submit-button')?.props?.isDisabled, true);
+  assert.equal(findByTestId(tree, 'decision-input')?.props?.isDisabled, false);
+  assert.equal(findByTestId(tree, 'decision-input')?.props?.value, state.props.decision);
+  assert.equal(findByTestId(tree, 'next-step-input')?.props?.value, state.props.nextStep);
+  triggerFormSubmit(tree);
+  assert.equal(state.getSubmitCalls(), 0);
+});

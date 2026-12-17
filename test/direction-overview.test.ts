@@ -450,3 +450,25 @@ test('CG-11: manual refresh triggers onRefresh when idle, disables while refresh
   assert.equal(busyBtn.props?.isDisabled, true);
   assert.equal(collectText(busyBtn), 'Refreshing...');
 });
+
+test('CG-12: only a waiting human question offers the lead an answer action', () => {
+  const question = makeHandoff({ id: 8, status: 'blocked', toAi: 'human' });
+  const base = {
+    handoffs: [question, makeHandoff({ id: 9, status: 'done', toAi: 'human' }),
+      makeHandoff({ id: 10, status: 'blocked', toAi: 'gemini' })],
+    direction: UNSET_DIRECTION, refreshing: false, onRefresh: () => {},
+  };
+  const answered: number[] = [];
+  const onAnswer = (item: PanelHandoff) => { answered.push(item.id); };
+  const reader = expand(DirectionOverview(base));
+  assert.ok(!findByTestId(reader, 'answer-8'));
+  const busy = expand(DirectionOverview({ ...base, onAnswer, refreshing: true }));
+  assert.ok(!findByTestId(busy, 'answer-8'));
+  const lead = expand(DirectionOverview({ ...base, onAnswer }));
+  assert.ok(!findByTestId(lead, 'answer-9'));
+  assert.ok(!findByTestId(lead, 'answer-10'));
+  const click = findByTestId(lead, 'answer-8')?.props?.onClick;
+  assert.ok(typeof click === 'function');
+  click();
+  assert.deepEqual(answered, [8]);
+});
