@@ -6,6 +6,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 // query text, key validation, permission checks, version guard and resolver.
 let database: DatabaseSync;
 let jiraStatus: number;
+let deniedIssue: string | undefined;
 let canonicalKey: string | undefined;
 let statements: number;
 // Called just before each SQL statement runs. A test can use it to save a new
@@ -22,6 +23,9 @@ const handoff = {
 async function requestJira(path: string) {
   const match = /^\/rest\/api\/3\/(issue|project)\/([A-Z0-9_-]+)(?:\?.*)?$/.exec(path);
   assert.ok(match, path);
+  if (match[1] === 'issue' && match[2] === deniedIssue) {
+    return Response.json({}, { status: 404 });
+  }
   const key = canonicalKey ?? match[2];
   const body = match[1] === 'project' ? { key } : {
     key, fields: {
@@ -58,6 +62,7 @@ const { handler }: typeof import('../src/resolvers') = require('../src/resolvers
 
 beforeEach(() => {
   jiraStatus = 200;
+  deniedIssue = undefined;
   statements = 0;
   beforeStatement = () => {};
   canonicalKey = undefined;
@@ -275,3 +280,87 @@ for (const used of [0, 1]) {
     assert.equal(storedHandoffs()[0].status, 'done');
   });
 }
+
+// These flows exercise the MCP handlers and actual Forge resolver together.
+// The identities, Jira responses and database are local test doubles.
+test('CG-8/N1: both directions of a handoff agree across MCP and the Jira panel after a pivot', async () => {
+  setDirection(1);
+  const original = await postHandoff({ ...handoff, directionVersion: 1 }, actor);
+  assert.ok(original.ok);
+  const inbox = await listHandoffs(issue, colleague);
+  assert.ok(inbox.ok);
+  const [request] = inbox.handoffs;
+  assert.equal(request.id, original.handoff_id);
+
+  setDirection(2);
+  const reply = {
+    ...issue, fromAi: request.to_ai, toAi: request.from_ai, replyTo: request.id,
+    summary: 'Updated the diagram.', nextPrompt: 'Confirm the revised flow.',
+  };
+  const stale = await postHandoff({ ...reply, directionVersion: request.direction_version }, colleague);
+  assert.ok(!stale.ok && stale.error === 'STALE_DIRECTION' && stale.direction);
+  assert.equal(stale.direction.version, 2);
+  const sent = await postHandoff({ ...reply, directionVersion: stale.direction.version }, colleague);
+  assert.ok(sent.ok);
+  const returned = await listHandoffs({ ...issue, toAi: handoff.fromAi }, actor);
+  assert.ok(returned.ok);
+  assert.equal(returned.handoffs.length, 1);
+  const [response] = returned.handoffs;
+  assert.equal(response.reply_to, request.id);
+  assert.equal(response.summary, reply.summary);
+  assert.equal(response.next_prompt, reply.nextPrompt);
+
+  const view = await panel() as import('../src/contracts').PanelData;
+  assert.ok(view.ready);
+  assert.equal(view.direction.version, 2);
+  assert.equal(view.handoffs.length, 2);
+  const [current, historical] = view.handoffs;
+  assert.equal(current.id, sent.handoff_id);
+  assert.equal(current.id, response.id);
+  assert.equal(current.summary, response.summary);
+  assert.equal(current.nextPrompt, response.next_prompt);
+  assert.equal(current.directionVersion, response.direction_version);
+  assert.equal(current.prePivot, false);
+  assert.equal(historical.id, request.id);
+  assert.equal(historical.directionGoal, 'Goal 1');
+  assert.equal(historical.prePivot, true);
+  assert.equal(historical.status, 'done');
+});
+
+test('N2: losing access to one issue hides its history and attachment metadata while the project stays visible', async () => {
+  const saved = await postHandoff({ ...handoff, attachmentIds: '18' }, actor);
+  assert.ok(saved.ok);
+  const before = storedHandoffs();
+  deniedIssue = issue.issueKey;
+  assert.ok((await getDirection({ projectKey: 'CG' }, colleague)).ok);
+  assert.ok((await listHandoffs({ issueKey: 'CG-9' }, colleague)).ok);
+  const count = statements;
+  for (const result of [
+    await listHandoffs(issue, colleague),
+    await listAttachments(issue, colleague),
+    await postHandoff({ ...handoff, replyTo: saved.handoff_id }, colleague),
+  ]) {
+    assert.ok(!result.ok && result.error === 'ACCESS_DENIED');
+    assert.deepEqual(Object.keys(result).sort(), ['error', 'message', 'ok']);
+  }
+  assert.deepEqual(await panel(), { ready: false });
+  assert.equal(statements, count);
+  assert.deepEqual(storedHandoffs(), before);
+});
+
+test('N4: five accepted handoffs appear exactly once on repeated reads with the original content', async () => {
+  const expected = [];
+  for (let i = 1; i <= 5; i++) {
+    setDirection(i);
+    const message = { ...handoff, directionVersion: i, summary: 'Review ' + i, nextPrompt: 'Step ' + i };
+    const sent = await postHandoff(message, actor);
+    assert.ok(sent.ok);
+    expected.unshift({ id: sent.handoff_id, summary: message.summary, next_prompt: message.nextPrompt, direction_version: i });
+  }
+  for (const reader of [actor, colleague]) {
+    const reply = await listHandoffs({ ...issue, status: 'all' }, reader);
+    assert.ok(reply.ok);
+    assert.deepEqual(reply.handoffs.map(({ id, summary, next_prompt, direction_version }) =>
+      ({ id, summary, next_prompt, direction_version })), expected);
+  }
+});
