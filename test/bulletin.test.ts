@@ -6,6 +6,7 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 // query text, key validation, permission checks, version guard and resolver.
 let database: DatabaseSync;
 let jiraStatus: number;
+let projectLead: string | undefined;
 let deniedIssue: string | undefined;
 let canonicalKey: string | undefined;
 let statements: number;
@@ -27,7 +28,7 @@ async function requestJira(path: string) {
     return Response.json({}, { status: 404 });
   }
   const key = canonicalKey ?? match[2];
-  const body = match[1] === 'project' ? { key } : {
+  const body = match[1] === 'project' ? { key, lead: { accountId: projectLead } } : {
     key, fields: {
       project: { key: key.split('-')[0] },
       attachment: path.includes('attachment') ? [{ id: '18', filename: 'diagram.png' }] : [],
@@ -62,6 +63,7 @@ const { handler }: typeof import('../src/resolvers') = require('../src/resolvers
 
 beforeEach(() => {
   jiraStatus = 200;
+  projectLead = 'alice';
   deniedIssue = undefined;
   statements = 0;
   beforeStatement = () => {};
@@ -363,4 +365,90 @@ test('N4: five accepted handoffs appear exactly once on repeated reads with the 
     assert.deepEqual(reply.handoffs.map(({ id, summary, next_prompt, direction_version }) =>
       ({ id, summary, next_prompt, direction_version })), expected);
   }
+});
+
+const submitDecision = (handoffId: number, extra: Record<string, unknown> = {}, user = actor, key = 'CG-8') =>
+  handler({
+    call: {
+      functionKey: 'answerDecision',
+      payload: { handoffId, decision: '  Use links. ', nextStep: '  Update the spec. ', directionVersion: 0, ...extra },
+    },
+    context: { extension: { issue: { key }, project: { key: 'CG' } } },
+  }, user) as Promise<{ ok: boolean; error?: string; direction?: { version: number } }>;
+
+async function askHuman() {
+  const request = await postHandoff({
+    ...handoff, status: 'blocked', toAi: 'human', nextPrompt: 'Allow uploads or links?',
+  }, colleague);
+  assert.ok(request.ok);
+  return request.handoff_id;
+}
+
+test('CG-12: an MCP sender label cannot resolve a question addressed to the developer', async () => {
+  const id = await askHuman();
+  const before = storedHandoffs();
+  const forged = await postHandoff({ ...handoff, fromAi: 'human', replyTo: id, viaPanel: true }, actor);
+  assert.ok(!forged.ok && forged.error === 'HUMAN_DECISION_REQUIRED');
+  assert.deepEqual(storedHandoffs(), before);
+});
+
+test('CG-12/N2: only the current lead with issue access may answer, even with a forged payload', async () => {
+  const id = await askHuman();
+  const before = storedHandoffs();
+  assert.equal((await panel() as { canAnswer: boolean }).canAnswer, true);
+  assert.equal((await submitDecision(id, { accountId: 'alice', fromAi: 'human' }, colleague)).error, 'ACCESS_DENIED');
+  assert.equal((await submitDecision(id, { issueKey: 'CG-8' }, actor, 'CG-9')).error, 'UNKNOWN_HANDOFF');
+  projectLead = undefined;
+  assert.equal((await panel() as { canAnswer: boolean }).canAnswer, false);
+  assert.equal((await submitDecision(id)).error, 'ACCESS_DENIED');
+  projectLead = 'bob';
+  assert.equal((await submitDecision(id)).error, 'ACCESS_DENIED');
+  deniedIssue = 'CG-8';
+  const sqlCount = statements;
+  assert.equal((await submitDecision(id, {}, colleague)).error, 'ACCESS_DENIED');
+  assert.equal(statements, sqlCount);
+  assert.deepEqual(storedHandoffs(), before);
+});
+
+test('CG-12: server rejects invalid edits and non-question targets without changing history', async () => {
+  const id = await askHuman();
+  const ordinary = await postHandoff({ ...handoff, status: 'blocked' }, actor);
+  assert.ok(ordinary.ok);
+  const before = storedHandoffs();
+  for (const extra of [
+    { decision: '  ' }, { nextStep: ' ' }, { decision: 'x'.repeat(2001) },
+    { nextStep: 'x'.repeat(4001) }, { handoffId: null }, { directionVersion: false },
+  ]) assert.equal((await submitDecision(id, extra)).error, 'INVALID_INPUT');
+  assert.equal((await submitDecision(ordinary.handoff_id)).error, 'NOT_PENDING');
+  assert.deepEqual(storedHandoffs(), before);
+});
+
+test('CG-12/10: reject a stale decision, accept a reviewed answer once and read it through MCP', async () => {
+  const id = await askHuman();
+  const before = storedHandoffs();
+  beforeStatement = (sql) => {
+    if (!/^\s*INSERT INTO handoffs/i.test(sql)) return;
+    beforeStatement = () => {};
+    setDirection(1);
+  };
+  const stale = await submitDecision(id);
+  assert.equal(stale.error, 'STALE_DIRECTION');
+  assert.equal(stale.direction?.version, 1);
+  assert.deepEqual(storedHandoffs(), before);
+  const updated = { directionVersion: 1, toAi: 'gemini', fromAi: 'chatgpt', status: 'blocked' };
+  assert.ok((await submitDecision(id, updated)).ok);
+  assert.equal((await submitDecision(id, updated)).error, 'NOT_PENDING');
+  const rows = storedHandoffs();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].status, 'done');
+  assert.equal(rows[1].created_by, 'alice');
+  const result = await listHandoffs({ ...issue, toAi: handoff.fromAi }, colleague);
+  assert.ok(result.ok);
+  assert.equal(result.handoffs.length, 1);
+  const [answer] = result.handoffs;
+  assert.equal(answer.reply_to, id);
+  assert.equal(answer.from_ai, 'human');
+  assert.equal(answer.summary, 'Use links.');
+  assert.equal(answer.next_prompt, 'Update the spec.');
+  assert.equal(answer.direction_version, 1);
 });
