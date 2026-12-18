@@ -4,7 +4,10 @@ import { makeResolver, type Request } from '@forge/resolver';
 import { sql } from '@forge/sql';
 import { activeDirection, recordDecision, type HandoffRow } from './tools';
 import { isProjectLead, requireIssue } from './access';
-import type { DecisionInput, DecisionResult, PanelData, PanelResolvers } from './contracts';
+import { changeDirection } from './direction';
+import type {
+  DecisionInput, DecisionResult, PanelData, PanelResolvers, SaveDirectionInput, SaveDirectionResult,
+} from './contracts';
 
 async function getPanelData({ context }: Request): Promise<PanelData> {
   const issueKey: unknown = context.extension?.issue?.key;
@@ -32,13 +35,17 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
       .bindParams(issueKey, projectKey)
       .execute();
 
-    // A project lookup is only necessary for a pending decision. If the lead
-    // cannot be determined the issue remains readable but answers stay disabled.
+    // One project lookup decides both buttons. Provisional policy: only the
+    // project lead may answer a question or change the direction. If the lead
+    // cannot be determined the issue remains readable but both stay disabled.
+    // These flags only shape the UI. Each save checks the lead again.
+    const canSteer = await isProjectLead(projectKey, context.accountId).catch(() => false);
     const hasQuestion = result.rows.some(row => row.status === 'blocked' && row.to_ai === 'human');
-    const canAnswer = hasQuestion && await isProjectLead(projectKey, context.accountId).catch(() => false);
+    const canAnswer = hasQuestion && canSteer;
     return {
       ready: true,
       canAnswer,
+      canSteer,
       direction,
       handoffs: result.rows.map((row) => ({
         id: Number(row.id),
@@ -79,4 +86,22 @@ async function answerDecision({ context, payload }: Request<DecisionInput>): Pro
   return result.ok ? { ok: true, handoff_id: result.handoff_id } : result;
 }
 
-export const handler = makeResolver<PanelResolvers>({ getPanelData, answerDecision });
+async function saveDirection({ context, payload }: Request<SaveDirectionInput>): Promise<SaveDirectionResult> {
+  // Never forward the entire bridge payload. Only the five form fields cross
+  // this boundary. The user, issue and project come from the Forge context,
+  // which the browser cannot change. changeDirection validates all of them
+  // and asks Jira about issue access and the project lead before any SQL.
+  return changeDirection({
+    baseVersion: payload?.baseVersion,
+    goal: payload?.goal,
+    constraints: payload?.constraints,
+    agentInstructions: payload?.agentInstructions,
+    pivotReason: payload?.pivotReason,
+  }, {
+    accountId: context.accountId,
+    issueKey: context.extension?.issue?.key,
+    projectKey: context.extension?.project?.key,
+  });
+}
+
+export const handler = makeResolver<PanelResolvers>({ getPanelData, answerDecision, saveDirection });

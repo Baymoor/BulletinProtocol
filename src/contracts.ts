@@ -24,9 +24,40 @@ export interface PanelHandoff {
   createdAt: string;
 }
 
+// canSteer tells the panel whether to offer the "Set direction" or "Change
+// direction" button. It is only a hint for the UI: the server checks the
+// caller again on every save, so hiding the button is never the protection.
 export type PanelData =
   | { ready: false }
-  | { ready: true; canAnswer: boolean; direction: Direction; handoffs: PanelHandoff[] };
+  | { ready: true; canAnswer: boolean; canSteer: boolean; direction: Direction; handoffs: PanelHandoff[] };
+
+// Longest accepted text per field, counted after trimming. They match the
+// column sizes of the directions table, so a valid form always fits.
+export const DIRECTION_LIMITS = {
+  goal: 2000,
+  constraints: 4000,
+  agentInstructions: 4000,
+  pivotReason: 1000,
+} as const;
+
+// What the direction form sends. The panel never chooses the project or the
+// author: the server takes both from the Jira context of the signed-in user.
+// baseVersion is the version the form was opened on (0 when none is set yet).
+// pivotReason is required for every change after the first direction.
+export type SaveDirectionInput = {
+  baseVersion: number;
+  goal: string;
+  constraints: string;
+  agentInstructions: string;
+  pivotReason: string;
+};
+
+// On success, direction is the newly saved version. On STALE_DIRECTION it is
+// the version someone else saved first, so the form can show it while the
+// developer keeps the text they typed.
+export type SaveDirectionResult =
+  | { ok: true; direction: Direction }
+  | { ok: false; error: string; message: string; direction?: Direction };
 
 // The panel never chooses the project, issue, sender or recipient of a decision.
 export type DecisionInput = {
@@ -43,4 +74,5 @@ export type DecisionResult =
 export type PanelResolvers = {
   getPanelData: () => PanelData;
   answerDecision: (input: DecisionInput) => DecisionResult;
+  saveDirection: (input: SaveDirectionInput) => SaveDirectionResult;
 };
