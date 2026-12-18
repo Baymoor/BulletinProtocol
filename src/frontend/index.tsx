@@ -3,6 +3,7 @@ import ForgeReconciler, { Button, SectionMessage, Stack, Text } from '@forge/rea
 import { makeInvoke } from '@forge/bridge';
 import type { Direction, PanelData, PanelHandoff, PanelResolvers } from '../contracts';
 import DirectionOverview from './DirectionOverview';
+import DirectionEditor from './DirectionEditor';
 import DecisionForm from './DecisionForm';
 
 interface Draft {
@@ -18,6 +19,7 @@ const App = () => {
   const [data, setData] = useState<PanelData | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [editingDirection, setEditingDirection] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +39,10 @@ const App = () => {
     return () => { active = false; };
   }, [attempt]);
 
+  // A conflict or a cancellation may leave a different goal active in Jira.
+  // Fetch it again instead of restoring the snapshot used to open the form.
   const closeDraft = () => {
+    setEditingDirection(false);
     setDraft(null);
     setError(null);
     setNewDirection(null);
@@ -84,6 +89,16 @@ const App = () => {
     );
   }
 
+  if (editingDirection && data.canSteer) {
+    return (
+      <DirectionEditor
+        initial={data.direction}
+        save={input => invoke('saveDirection', input)}
+        onClose={closeDraft}
+      />
+    );
+  }
+
   if (draft) {
     const direction = newDirection ?? draft.base;
     return (
@@ -125,6 +140,7 @@ const App = () => {
       handoffs={data.handoffs}
       refreshing={refreshing}
       onRefresh={refresh}
+      onSteer={data.canSteer ? () => setEditingDirection(true) : undefined}
       onAnswer={data.canAnswer ? question => setDraft({
         question, base: data.direction, decision: '', nextStep: '',
       }) : undefined}

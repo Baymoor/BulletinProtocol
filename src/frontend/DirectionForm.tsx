@@ -10,7 +10,7 @@
 // - Validation mirrors the Forge SQL directions table in src/schema.ts
 //   (goal VARCHAR(2000), constraints_text VARCHAR(4000), agent_instructions VARCHAR(4000),
 //   pivot_reason VARCHAR(1000)) using trimmed character counts.
-// - Pivot reason is optional when setting the initial direction (v0 to v1) and required on
+// - Pivot reason is hidden when setting the initial direction (v0 to v1) and required on
 //   every subsequent pivot (baseVersion > 0).
 // - Optimistic conflict handling: when conflict is present, the form shows both the draft's
 //   base version and the latest saved direction, keeps the unsaved draft intact, and blocks
@@ -36,13 +36,15 @@ import {
   TextArea,
   xcss,
 } from '@forge/react';
-import type { Direction } from '../contracts';
+import { DIRECTION_LIMITS, type Direction } from '../contracts';
 
-// Trimmed character limits aligned with the directions table in src/schema.ts.
-export const MAX_GOAL_LENGTH = 2000;
-export const MAX_CONSTRAINTS_LENGTH = 4000;
-export const MAX_AGENT_INSTRUCTIONS_LENGTH = 4000;
-export const MAX_PIVOT_REASON_LENGTH = 1000;
+// Use the same limits for the UI counters and server-side validation.
+export const {
+  goal: MAX_GOAL_LENGTH,
+  constraints: MAX_CONSTRAINTS_LENGTH,
+  agentInstructions: MAX_AGENT_INSTRUCTIONS_LENGTH,
+  pivotReason: MAX_PIVOT_REASON_LENGTH,
+} = DIRECTION_LIMITS;
 
 // Controlled props contract for the CG-9 direction form.
 export interface DirectionFormProps {
@@ -462,41 +464,35 @@ function DirectionForm({
               )}
             </Stack>
 
-            {/* Pivot reason field (optional at v0, required when pivoting from v1+, max 1000 trimmed chars) */}
-            <Stack space="space.050">
-              <Label labelFor={pivotReasonFieldId}>
-                {isPivot ? 'Pivot reason *' : 'Pivot reason (optional)'}
-              </Label>
-              <TextArea
-                id={pivotReasonFieldId}
-                name="pivotReason"
-                value={pivotReason}
-                onChange={handlePivotReasonChange}
-                isRequired={isPivot}
-                isDisabled={saving}
-                isInvalid={validation.pivotReasonError !== null}
-                aria-invalid={validation.pivotReasonError !== null}
-                minimumRows={2}
-                placeholder={
-                  isPivot
-                    ? `Explain why the project is pivoting from v${baseVersion} to v${targetVersion}.`
-                    : 'Optional note when setting the initial project direction.'
-                }
-                testId="direction-pivot-reason-input"
-              />
-              {validation.pivotReasonError ? (
-                <ErrorMessage testId="direction-pivot-reason-error">
-                  {validation.pivotReasonError}
-                </ErrorMessage>
-              ) : (
-                <HelperMessage testId="direction-pivot-reason-helper">
-                  {isPivot
-                    ? `Required when pivoting from v${baseVersion}. `
-                    : 'Optional for initial direction v1. '}
-                  {validation.pivotReasonTrimmedLength}/{MAX_PIVOT_REASON_LENGTH} characters.
-                </HelperMessage>
-              )}
-            </Stack>
+            {/* There is no previous goal to explain on the first save. */}
+            {isPivot && (
+              <Stack space="space.050">
+                <Label labelFor={pivotReasonFieldId}>Pivot reason *</Label>
+                <TextArea
+                  id={pivotReasonFieldId}
+                  name="pivotReason"
+                  value={pivotReason}
+                  onChange={handlePivotReasonChange}
+                  isRequired
+                  isDisabled={saving}
+                  isInvalid={validation.pivotReasonError !== null}
+                  aria-invalid={validation.pivotReasonError !== null}
+                  minimumRows={2}
+                  placeholder={`Explain why the project is pivoting from v${baseVersion} to v${targetVersion}.`}
+                  testId="direction-pivot-reason-input"
+                />
+                {validation.pivotReasonError ? (
+                  <ErrorMessage testId="direction-pivot-reason-error">
+                    {validation.pivotReasonError}
+                  </ErrorMessage>
+                ) : (
+                  <HelperMessage testId="direction-pivot-reason-helper">
+                    Required when pivoting from v{baseVersion}.{' '}
+                    {validation.pivotReasonTrimmedLength}/{MAX_PIVOT_REASON_LENGTH} characters.
+                  </HelperMessage>
+                )}
+              </Stack>
+            )}
           </Stack>
         </FormSection>
 

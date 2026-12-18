@@ -86,7 +86,7 @@ const panel = (projectKey = 'CG') => handler({
   context: { extension: { issue: { key: 'CG-8' }, project: { key: projectKey } } },
 }, actor);
 
-// Save a direction straight to the database. The app has no editor for it yet (CG-9).
+// Seed a direction for tests that need a specific initial state or a competing write.
 const setDirection = (version: number) => database
   .prepare('INSERT INTO directions (project_key, version, goal, pivot_reason, created_by) VALUES (?, ?, ?, ?, ?)')
   .run('CG', version, `Goal ${version}`, version === 1 ? null : `Reason ${version}`, 'alice');
@@ -451,4 +451,157 @@ test('CG-12/10: reject a stale decision, accept a reviewed answer once and read 
   assert.equal(answer.summary, 'Use links.');
   assert.equal(answer.next_prompt, 'Update the spec.');
   assert.equal(answer.direction_version, 1);
+});
+
+const submitDirection = (values: Record<string, unknown> = {}, user = actor, project = 'CG') =>
+  handler({
+    call: {
+      functionKey: 'saveDirection',
+      payload: {
+        baseVersion: 0, goal: 'Initial goal', constraints: '', agentInstructions: '', pivotReason: '', ...values,
+      },
+    },
+    context: { extension: { issue: { key: 'CG-8' }, project: { key: project } } },
+  }, user) as Promise<import('../src/contracts').SaveDirectionResult>;
+
+const storedDirections = () => database.prepare('SELECT * FROM directions ORDER BY version').all();
+
+test('CG-9: save as the current lead, independent of user and project fields in the draft', async () => {
+  const initial = await submitDirection({
+    goal: " Team's goal ", constraints: '  ', agentInstructions: ' Read first ',
+    accountId: 'bob', projectKey: 'OTHER', createdBy: 'bob',
+  });
+  assert.ok(initial.ok);
+  assert.equal(initial.direction.goal, "Team's goal");
+  assert.equal(initial.direction.constraints, null);
+  assert.equal(initial.direction.agent_instructions, 'Read first');
+  assert.equal(initial.direction.pivot_reason, null);
+  assert.equal(storedDirections()[0].created_by, 'alice');
+  const elsewhere = await getDirection({ projectKey: 'OTHER' }, actor);
+  assert.ok(elsewhere.ok && elsewhere.direction.version === 0);
+  const original = storedDirections()[0];
+  const changed = await submitDirection({ baseVersion: 1, pivotReason: ' New scope ', goal: 'Links only' });
+  assert.ok(changed.ok);
+  assert.equal(changed.direction.pivot_reason, 'New scope');
+  const current = await getDirection({ projectKey: 'CG' }, colleague);
+  assert.ok(current.ok);
+  assert.deepEqual(current.direction, changed.direction);
+  assert.deepEqual(storedDirections()[0], original);
+});
+
+test('CG-9: recheck the issue, project and lead on every save before reading or writing SQL', async () => {
+  const initial = await panel() as import('../src/contracts').PanelData;
+  assert.ok(initial.ready && initial.canSteer);
+  projectLead = undefined;
+  const unknown = await panel() as import('../src/contracts').PanelData;
+  assert.ok(unknown.ready && !unknown.canSteer);
+  const count = statements;
+  const denied = async (result: ReturnType<typeof submitDirection>) => {
+    const reply = await result;
+    assert.ok(!reply.ok && reply.error === 'ACCESS_DENIED' && !reply.direction);
+    assert.equal(statements, count);
+  };
+  await denied(submitDirection());
+  projectLead = 'bob';
+  await denied(submitDirection({ accountId: 'bob', canSteer: true }));
+  await denied(submitDirection({}, colleague, 'OTHER'));
+  deniedIssue = 'CG-8';
+  await denied(submitDirection({}, colleague));
+  deniedIssue = undefined;
+  assert.ok((await submitDirection({}, colleague)).ok);
+  assert.equal(storedDirections()[0].created_by, 'bob');
+});
+
+test('CG-9: trim before checking limits and require a reason for changes', async () => {
+  setDirection(1);
+  const full = {
+    baseVersion: 1, goal: 'a'.repeat(2000), constraints: 'b'.repeat(4000),
+    agentInstructions: 'c'.repeat(4000), pivotReason: 'd'.repeat(1000),
+  };
+  for (const invalid of [
+    { baseVersion: -1 }, { baseVersion: '1' }, { baseVersion: 1.5 }, { goal: '  ' },
+    { constraints: false }, { agentInstructions: null }, { pivotReason: '  ' },
+    { goal: full.goal + 'x' }, { constraints: full.constraints + 'x' },
+    { agentInstructions: full.agentInstructions + 'x' }, { pivotReason: full.pivotReason + 'x' },
+  ]) {
+    const response = await submitDirection({ ...full, ...invalid });
+    assert.ok(!response.ok && response.error === 'INVALID_INPUT');
+  }
+  assert.equal(statements, 0);
+  const response = await submitDirection({ ...full, goal: ' ' + full.goal + ' ' });
+  assert.ok(response.ok && response.direction.goal === full.goal);
+  assert.equal(storedDirections().length, 2);
+});
+
+test('CG-9: a competing insert after the initial version check still wins exactly once', async () => {
+  // Put the competing save precisely between the read and the write. A test
+  // with two timers might only exercise the earlier version check instead.
+  beforeStatement = sql => {
+    if (!/^\s*INSERT INTO directions/i.test(sql)) return;
+    beforeStatement = () => {};
+    setDirection(1);
+  };
+  const lost = await submitDirection();
+  assert.ok(!lost.ok && lost.error === 'STALE_DIRECTION' && lost.direction);
+  assert.equal(lost.direction.goal, 'Goal 1');
+  assert.equal(storedDirections().length, 1);
+  const reviewed = await submitDirection({ baseVersion: lost.direction.version, pivotReason: 'Reviewed change' });
+  assert.ok(reviewed.ok && reviewed.direction.version === 2);
+});
+
+test('CG-9: a failed insert with no competing save is a storage error, not a conflict', async () => {
+  beforeStatement = sql => {
+    if (/^\s*INSERT INTO directions/i.test(sql)) throw new Error('test database unavailable');
+  };
+  const result = await submitDirection();
+  assert.ok(!result.ok && result.error === 'INTERNAL_ERROR');
+  assert.equal(storedDirections().length, 0);
+});
+
+test('CG-9/10/11: two tabs and an agent share one direction, then recover from a pivot', async () => {
+  // Start at the panel boundary instead of seeding directions in SQL. Both
+  // tabs belong to the same lead. The agent reads through the MCP handlers.
+  const save = (baseVersion: number, goal: string, pivotReason: string) =>
+    submitDirection({ baseVersion, goal, pivotReason });
+
+  const first = await save(0, 'Support uploads', '');
+  assert.ok(first.ok);
+  const a = await panel() as import('../src/contracts').PanelData;
+  const b = await panel() as import('../src/contracts').PanelData;
+  assert.ok(a.ready && b.ready && a.canSteer && b.canSteer);
+  assert.equal(a.direction.version, 1);
+  assert.equal(b.direction.version, 1);
+  const read = await getDirection({ projectKey: 'CG' }, colleague);
+  assert.ok(read.ok);
+  const original = await postHandoff({ ...handoff, directionVersion: read.direction.version }, actor);
+  assert.ok(original.ok);
+
+  const changed = await save(a.direction.version, 'Use links only', 'Avoid storing files');
+  assert.ok(changed.ok);
+  assert.equal(changed.direction.version, 2);
+  const conflict = await save(b.direction.version, 'Store files locally', 'Keep originals');
+  assert.ok(!conflict.ok && conflict.error === 'STALE_DIRECTION');
+  assert.deepEqual(conflict.direction, changed.direction);
+
+  const reply = { ...handoff, fromAi: 'gemini', toAi: 'claude', replyTo: original.handoff_id };
+  const stale = await postHandoff({ ...reply, directionVersion: read.direction.version }, colleague);
+  assert.ok(!stale.ok && stale.error === 'STALE_DIRECTION' && stale.direction);
+  assert.deepEqual(stale.direction, changed.direction);
+  const history = await panel() as import('../src/contracts').PanelData;
+  assert.ok(history.ready);
+  assert.equal(history.direction.version, 2);
+  assert.equal(history.handoffs.length, 1);
+  assert.equal(history.handoffs[0].status, 'open');
+  assert.equal(history.handoffs[0].directionGoal, 'Support uploads');
+  assert.equal(history.handoffs[0].prePivot, true);
+
+  const revised = await postHandoff({
+    ...reply, directionVersion: stale.direction.version, summary: 'Replaced uploads with links.',
+  }, colleague);
+  assert.ok(revised.ok);
+  const result = await listHandoffs({ ...issue, status: 'all' }, actor);
+  assert.ok(result.ok);
+  assert.deepEqual(result.handoffs.map(h => [h.id, h.direction_version, h.status]), [
+    [revised.handoff_id, 2, 'open'], [original.handoff_id, 1, 'done'],
+  ]);
 });

@@ -228,7 +228,7 @@ function triggerFormSubmit(tree: unknown): void {
   (onSubmit as () => void)();
 }
 
-test('CG-9: renders initial v0 mode, allows empty pivot reason, and uses only approved UI Kit components', () => {
+test('CG-9: renders initial v0 mode, omits the pivot reason, and uses only approved UI Kit components', () => {
   const initialState = makeProps({
     baseVersion: 0,
     goal: 'Ship the Bulletin Protocol MVP for Jira Cloud.',
@@ -247,9 +247,9 @@ test('CG-9: renders initial v0 mode, allows empty pivot reason, and uses only ap
   assert.match(fullText, /Draft base: v0 \(unset\)/);
   assert.match(fullText, /Saving as v1/);
 
-  // Verify accessible Label -> TextArea pairing across all four controlled fields.
+  // Verify accessible Label -> TextArea pairing across the three initial fields.
   const labels = findAll(tree, (element) => element.type === 'Label');
-  assert.equal(labels.length, 4);
+  assert.equal(labels.length, 3);
   assert.equal(labels[0].props?.labelFor, 'direction-goal-input');
   assert.equal(findByTestId(tree, 'direction-goal-input')?.props?.id, 'direction-goal-input');
   assert.equal(labels[1].props?.labelFor, 'direction-constraints-input');
@@ -262,19 +262,8 @@ test('CG-9: renders initial v0 mode, allows empty pivot reason, and uses only ap
     findByTestId(tree, 'direction-agent-instructions-input')?.props?.id,
     'direction-agent-instructions-input'
   );
-  assert.equal(labels[3].props?.labelFor, 'direction-pivot-reason-input');
-  assert.equal(
-    findByTestId(tree, 'direction-pivot-reason-input')?.props?.id,
-    'direction-pivot-reason-input'
-  );
-
-  // At v0, pivot reason is optional and should not block submission.
-  assert.equal(findByTestId(tree, 'direction-pivot-reason-input')?.props?.isRequired, false);
-  assert.match(collectText(labels[3]), /Pivot reason \(optional\)/);
-  assert.match(
-    collectText(findByTestId(tree, 'direction-pivot-reason-helper')),
-    /Optional for initial direction v1\. 0\/1000 characters\./
-  );
+  // No earlier direction exists, so there is no pivot to explain.
+  assert.equal(findByTestId(tree, 'direction-pivot-reason-input'), undefined);
 
   const submitButton = findByTestId(tree, 'direction-submit-button');
   assert.equal(submitButton?.props?.type, 'submit');
@@ -341,7 +330,10 @@ test('CG-9: requires non-blank goal always and requires non-blank pivot reason o
   assert.match(collectText(missingReasonTree), /Pivot project direction \(v1 to v2\)/);
   assert.match(collectText(missingReasonTree), /Draft base: v1/);
   assert.match(collectText(missingReasonTree), /Saving as v2/);
-  assert.equal(findByTestId(missingReasonTree, 'direction-pivot-reason-input')?.props?.isRequired, true);
+  const reason = findByTestId(missingReasonTree, 'direction-pivot-reason-input');
+  assert.equal(reason?.props?.isRequired, true);
+  assert.equal(reason?.props?.id, 'direction-pivot-reason-input');
+  assert.equal(findAll(missingReasonTree, el => el.type === 'Label')[3].props?.labelFor, reason?.props?.id);
   assert.equal(findByTestId(missingReasonTree, 'direction-pivot-reason-error'), undefined);
   assert.equal(findByTestId(missingReasonTree, 'direction-submit-button')?.props?.isDisabled, true);
   triggerFormSubmit(missingReasonTree);
@@ -483,19 +475,6 @@ test('CG-9: enforces trimmed character limits 2000, 4000, 4000, and 1000 across 
   assert.equal(findByTestId(overTree, 'direction-submit-button')?.props?.isDisabled, true);
   triggerFormSubmit(overTree);
   assert.equal(overState.getSubmitCalls(), 0);
-
-  // Even at v0 where pivotReason is optional, exceeding 1000 trimmed chars still blocks submit visibly.
-  const overV0ReasonState = makeProps({
-    baseVersion: 0,
-    goal: 'Valid v1 goal.',
-    pivotReason: overReason,
-  });
-  const overV0ReasonTree = render(overV0ReasonState.props);
-  assert.equal(findByTestId(overV0ReasonTree, 'direction-goal-input')?.props?.isInvalid, false);
-  assert.equal(findByTestId(overV0ReasonTree, 'direction-pivot-reason-input')?.props?.isInvalid, true);
-  assert.equal(findByTestId(overV0ReasonTree, 'direction-submit-button')?.props?.isDisabled, true);
-  triggerFormSubmit(overV0ReasonTree);
-  assert.equal(overV0ReasonState.getSubmitCalls(), 0);
 });
 
 test('CG-9: forwards all four controlled TextArea edits verbatim and ignores edits while saving', () => {

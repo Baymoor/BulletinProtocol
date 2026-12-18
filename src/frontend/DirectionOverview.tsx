@@ -31,6 +31,7 @@ export interface DirectionOverviewProps {
   handoffs: PanelHandoff[];
   refreshing: boolean;
   onRefresh: () => void;
+  onSteer?: () => void;
   onAnswer?: (question: PanelHandoff) => void;
 }
 
@@ -200,7 +201,7 @@ function HandoffCard({ handoff, onAnswer }: {
 }
 
 // Main CG-11 Direction Board overview component.
-function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onAnswer }: DirectionOverviewProps) {
+function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer, onAnswer }: DirectionOverviewProps) {
   const goal = nonEmpty(direction.goal);
   const constraints = nonEmpty(direction.constraints);
   const agentInstructions = nonEmpty(direction.agent_instructions);
@@ -229,15 +230,22 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onAnswe
           )}
         </Inline>
 
-        <Button
-          appearance="subtle"
-          iconBefore="refresh"
-          isDisabled={refreshing}
-          onClick={onRefresh}
-          testId="direction-refresh-button"
-        >
-          {refreshing ? 'Refreshing...' : 'Refresh'}
-        </Button>
+        <Inline space="space.100" alignBlock="center" shouldWrap>
+          {onSteer && (
+            <Button appearance="primary" isDisabled={refreshing} onClick={onSteer} testId="direction-steer">
+              {hasDirection ? 'Change direction' : 'Set direction'}
+            </Button>
+          )}
+          <Button
+            appearance="subtle"
+            iconBefore="refresh"
+            isDisabled={refreshing}
+            onClick={onRefresh}
+            testId="direction-refresh-button"
+          >
+            {refreshing ? 'Refreshing...' : 'Refresh'}
+          </Button>
+        </Inline>
       </Inline>
 
       {/* Active Project Direction card, or clear empty state before v1 is set */}
@@ -283,7 +291,7 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onAnswe
           testId="direction-unset-state"
         >
           <Text>
-            Agents currently read direction version 0 for this project. Once a developer sets
+            Agents currently read direction version 0 for this project. Once the project lead sets
             direction v1, the active goal, constraints, and instructions will appear here.
           </Text>
         </SectionMessage>

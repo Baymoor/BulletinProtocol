@@ -472,3 +472,22 @@ test('CG-12: only a waiting human question offers the lead an answer action', ()
   click();
   assert.deepEqual(answered, [8]);
 });
+
+test('CG-9/11: the steering button reflects the current direction and access', () => {
+  const base = { handoffs: [], direction: UNSET_DIRECTION, refreshing: false, onRefresh: () => {} };
+  const button = (props: Parameters<typeof DirectionOverview>[0]) =>
+    findByTestId(expand(DirectionOverview(props)), 'direction-steer');
+  assert.equal(button(base), undefined);
+  let edits = 0;
+  const onSteer = () => { edits++; };
+  const first = button({ ...base, onSteer });
+  assert.equal(collectText(first), 'Set direction');
+  const click = first?.props?.onClick;
+  assert.ok(typeof click === 'function');
+  click();
+  assert.equal(edits, 1);
+  const direction = { ...UNSET_DIRECTION, version: 1, goal: 'Use links' };
+  const next = button({ ...base, onSteer, direction, refreshing: true });
+  assert.equal(collectText(next), 'Change direction');
+  assert.equal(next?.props?.isDisabled, true);
+});
