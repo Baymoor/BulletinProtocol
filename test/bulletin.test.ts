@@ -658,3 +658,47 @@ test('CG-9/10/11: two tabs and an agent share one direction, then recover from a
     [revised.handoff_id, 2, 'open'], [original.handoff_id, 1, 'done'],
   ]);
 });
+
+test('CG-8/9/10/12: a human decision survives a pivot and reaches the next reader exactly once', async () => {
+  const started = await submitDirection({ goal: 'Support file uploads' });
+  assert.ok(started.ok);
+  const question = await postHandoff({
+    ...handoff, directionVersion: 1, status: 'blocked', toAi: 'human',
+    summary: 'Choosing the file flow', nextPrompt: 'Should we upload files?',
+  }, colleague);
+  assert.ok(question.ok);
+  const id = question.handoff_id;
+  const changed = await submitDirection({
+    goal: 'Use links only', baseVersion: 1, pivotReason: 'Keep documents at their source',
+  });
+  assert.ok(changed.ok);
+  const before = storedHandoffs();
+
+  // An old browser tab is still answering the question under version 1.
+  const stale = await submitDecision(id, { decision: 'Upload the files.', directionVersion: 1 });
+  assert.equal(stale.error, 'STALE_DIRECTION');
+  assert.equal(stale.direction?.version, 2);
+  assert.deepEqual(storedHandoffs(), before);
+  const waiting = await panel() as import('../src/contracts').PanelData;
+  assert.ok(waiting.ready && waiting.canAnswer);
+  assert.equal(waiting.handoffs[0].id, id);
+  assert.equal(waiting.handoffs[0].status, 'blocked');
+  assert.equal(waiting.handoffs[0].prePivot, true);
+
+  const revised = await submitDecision(id, { directionVersion: 2, decision: 'Use links.', nextStep: 'Publish the URL.' });
+  assert.ok(revised.ok);
+  const direction = await getDirection({ projectKey: 'CG' }, colleague);
+  assert.ok(direction.ok);
+  assert.equal(direction.direction.goal, 'Use links only');
+  const received = await listHandoffs({ ...issue, status: 'all' }, colleague);
+  assert.ok(received.ok);
+  assert.equal(received.handoffs.length, 2);
+  const [answer, parent] = received.handoffs;
+  assert.equal(parent.id, id);
+  assert.equal(parent.status, 'done');
+  assert.equal(answer.reply_to, id);
+  assert.equal(answer.from_ai, 'human');
+  assert.equal(answer.direction_version, direction.direction.version);
+  assert.equal(answer.summary, 'Use links.');
+  assert.equal(answer.next_prompt, 'Publish the URL.');
+});

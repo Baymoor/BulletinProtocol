@@ -1,0 +1,42 @@
+{
+  "build": "synthetic example only",
+  "rehearsal": {
+    "providers": [
+      "Provider A",
+      "Provider B",
+      "Provider C"
+    ],
+    "attempts": [
+      {
+        "provider": "Provider A",
+        "attempt": 1,
+        "retrievedCorrectly": true,
+        "nextStepCorrect": false,
+        "neededHelp": false
+      }
+    ]
+  },
+  "steering": {
+    "activeAgents": [
+      "Agent A",
+      "Agent B"
+    ],
+    "expectedVersion": 2,
+    "responses": [
+      {
+        "agent": "Agent A",
+        "elapsedMs": 12000,
+        "acknowledgedVersion": 2,
+        "nextActionAppropriate": true,
+        "usedHint": false
+      },
+      {
+        "agent": "Agent B",
+        "elapsedMs": 34000,
+        "acknowledgedVersion": 2,
+        "nextActionAppropriate": true,
+        "usedHint": false
+      }
+    ]
+  }
+}

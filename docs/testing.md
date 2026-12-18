@@ -24,8 +24,20 @@ Use synthetic data. Keep client approval URLs, account details and private work 
 
 ## GitHub Actions
 
-[The workflow](../.github/workflows/bulletin.yml) runs checks on branch pushes, pull requests into main and manual runs. Ordinary checks use a read-only repository token and no Forge credentials.
+[The workflow](../.github/workflows/bulletin.yml) runs the same TypeScript and behaviour checks on branch pushes, pull requests into `development` or `main`, and manual runs. Ordinary checks use a read-only repository token without Forge secrets.
 
-For a development release, merge the reviewed workflow into the default branch and configure a GitHub environment named `development`. Restrict it to `main` and add the environment secrets `FORGE_EMAIL` and `FORGE_API_TOKEN` for the authorised Forge developer. Use a scoped Atlassian API token and enter it directly in GitHub's environment settings. See [Atlassian's continuous delivery instructions](https://developer.atlassian.com/platform/forge/set-up-cicd/).
+### One-time setup
 
-Run **Actions → Bulletin Protocol → Run workflow** on `main`. Only a manual run on that branch can reach the deployment job. It repeats the checks, validates the manifest with Forge CLI 16.2.0 and deploys to Forge development. Installation, scope upgrades and production deployment stay separate. Confirm the target site and review the development installation before any live test.
+1. Review the workflow on the default branch before using the [Run workflow button](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow). The first setup must preserve the production review requirement. An initial workflow-only change does not constitute a tested release.
+2. Configure [GitHub environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) named `development` and `production`. Restrict them to the branches `development` and `main`, respectively. Store `FORGE_EMAIL` and `FORGE_API_TOKEN` in each environment following [Atlassian's setup instructions](https://developer.atlassian.com/platform/forge/set-up-cicd/). Grant the minimum Forge permissions needed. Keep credentials out of Git and logs.
+3. Require passing checks and a pull request before merging into `main`. Reserve release merges for the human owner. GitHub sees the authenticated account, so an agent sharing the owner's credentials must never approve or merge a release. Use separate credentials or an independent environment reviewer for stronger enforcement.
+4. Confirm the Forge development installation and target site. Installation and permission upgrades are separate operations.
+
+### Reviewing a single version
+
+1. Integrate passing changes into `development`. When the owner is ready, use **Actions → Bulletin Protocol → Run workflow** and select **development**. Save the full revision A from the job summary. The workflow rechecks it, runs Forge lint and deploys to Forge development.
+2. Leave the Jira test site on A while other changes reach `development`. A push alone only runs checks. Avoid local deployments to the same site during review because GitHub cannot track those changes.
+3. [Run the walkthrough](test-plan.md#human-decision-across-a-pivot) and record expected and observed behaviour. If a fix is required, review a newly deployed revision and retain the original result.
+4. On approval, create a release branch at A, even if `development` is now at B. Open a same-repository pull request from that fixed branch into `main`. The owner reviews the change and merges it. Direct pushes to `main` do not deploy.
+
+After the owner merges, CI runs again. The [release check](../scripts/verify-release.ts) requires A to match the latest successful development attempt, the merge to contain exactly the tested files and the merged commit to remain the tip of `main`. If verification fails, the workflow stops before Forge deployment. This guard runs after the merge. It cannot undo a merge or establish that a person tested the app. Inspect the Actions result and confirm the installed version separately.

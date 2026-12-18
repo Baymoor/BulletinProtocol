@@ -10,7 +10,8 @@
     "lint": "forge lint",
     "deploy": "forge deploy --non-interactive --environment development",
     "tunnel": "forge tunnel",
-    "build": "tsc --project tsconfig.json"
+    "build": "tsc --project tsconfig.json",
+    "rehearsal": "npm run build && node dist/scripts/score.js"
   },
   "dependencies": {
     "@forge/api": "^8.6.0",
@@ -24,6 +25,9 @@
   "devDependencies": {
     "@types/node": "^24.19.5",
     "@types/react": "^18.3.23",
-    "typescript": "^5.9.3"
+    "@types/react-test-renderer": "18.3.1",
+    "react-test-renderer": "18.2.0",
+    "typescript": "^5.9.3",
+    "yaml": "2.9.1"
   }
 }

@@ -4,7 +4,8 @@ on:
   push:
     branches: ['**']
   pull_request:
-    branches: [main]
+    branches: [development, main]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
   workflow_dispatch:
 
 permissions:
@@ -26,35 +27,61 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run check
 
+  # Development is a snapshot selected by the owner. Later pushes only run CI.
+  # Production requires the owner to merge a same-repository PR into main.
+  # Direct pushes and ordinary PR runs cannot reach the credentialed step.
   deploy:
-    name: Deploy reviewed main to Forge development
     needs: check
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    environment: development
-    concurrency: forge-development
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/development' &&
+       github.actor == github.repository_owner) ||
+      (github.event_name == 'pull_request' && github.event.action == 'closed' &&
+       github.event.pull_request.merged == true && github.ref == 'refs/heads/main' &&
+       github.event.pull_request.base.ref == 'main' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.merged_by.login == github.repository_owner)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    concurrency:
+      group: bulletin-forge-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      deployments: read
+    environment: ${{ github.event_name == 'workflow_dispatch' && 'development' || 'production' }}
+    env:
+      FORGE_TARGET: ${{ github.event_name == 'workflow_dispatch' && 'development' || 'production' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: '24.x'
           package-manager-cache: false
       - run: npm ci --ignore-scripts
-      - name: Install the pinned Forge CLI
+      - run: npm run build
+      - name: Verify the selected commit before using Forge credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWED_SHA: ${{ github.event.pull_request.head.sha }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: node dist/scripts/verify-release.js
+      - name: Install pinned Forge CLI
         run: npm install --global @forge/cli@16.2.0
-      - name: Verify the manifest and deploy
+      - name: Verify manifest and deploy the checked revision
         env:
           FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
           FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
         run: |
+          set -euo pipefail
           if [ -z "$FORGE_EMAIL" ] || [ -z "$FORGE_API_TOKEN" ]; then
-            echo "::error::Set FORGE_EMAIL and FORGE_API_TOKEN in the development environment."
+            echo "::error::Missing Forge credentials for $FORGE_TARGET."
             exit 1
           fi
           pwd
           forge settings set usage-analytics false
           forge lint
-          forge deploy --non-interactive --environment development
+          forge deploy --non-interactive --environment "$FORGE_TARGET"
+          echo "Deployed $GITHUB_SHA to Forge $FORGE_TARGET." >> "$GITHUB_STEP_SUMMARY"
