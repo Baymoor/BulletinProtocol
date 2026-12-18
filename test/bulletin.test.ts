@@ -384,6 +384,59 @@ async function askHuman() {
   return request.handoff_id;
 }
 
+// The panel shows 20 rows. Read the IDs in display order plus the answer flag.
+async function panelRows() {
+  const view = await panel() as import('../src/contracts').PanelData;
+  assert.ok(view.ready);
+  return { ids: view.handoffs.map(row => row.id), canAnswer: view.canAnswer };
+}
+
+test('CG-12: a waiting human question stays first in the 20-row panel until it is answered', async () => {
+  const first = await askHuman();
+  // A waiting question on another issue must never reach this issue's panel.
+  const elsewhere = await postHandoff({ ...handoff, issueKey: 'CG-9', status: 'blocked', toAi: 'human' }, colleague);
+  assert.ok(elsewhere.ok);
+  // Twenty newer ordinary messages on the same issue, oldest first. Two are
+  // blocked requests between agents, which must not be given priority.
+  const ordinary: number[] = [];
+  for (let i = 0; i < 20; i++) {
+    const sent = await postHandoff({
+      ...handoff, summary: 'Message ' + i, ...(i === 0 || i === 10 ? { status: 'blocked' } : {}),
+    }, actor);
+    assert.ok(sent.ok);
+    ordinary.push(sent.handoff_id);
+  }
+  const newestFirst = [...ordinary].reverse();
+
+  // Regression: the question used to be the 21st row, hidden and unanswerable.
+  // The oldest ordinary message, a blocked agent request, drops out instead.
+  let view = await panelRows();
+  assert.deepEqual(view.ids, [first, ...newestFirst.slice(0, 19)]);
+  assert.equal(view.canAnswer, true);
+
+  // Two waiting questions keep newest-first order within their own group.
+  const second = await askHuman();
+  view = await panelRows();
+  assert.deepEqual(view.ids, [second, first, ...newestFirst.slice(0, 18)]);
+
+  // Answering the first question closes it. It returns to normal ordering,
+  // where it is too old to show. Its answer is listed as a normal new row.
+  const firstAnswer = await submitDecision(first) as { ok: boolean; handoff_id?: number };
+  assert.ok(firstAnswer.ok && firstAnswer.handoff_id);
+  view = await panelRows();
+  assert.deepEqual(view.ids, [second, firstAnswer.handoff_id, ...newestFirst.slice(0, 18)]);
+  assert.equal(view.canAnswer, true);
+
+  // With nothing waiting on this issue the panel is purely newest first. The
+  // other issue's open question neither appears nor enables the answer form.
+  const secondAnswer = await submitDecision(second) as { ok: boolean; handoff_id?: number };
+  assert.ok(secondAnswer.ok && secondAnswer.handoff_id);
+  view = await panelRows();
+  assert.deepEqual(view.ids, [secondAnswer.handoff_id, firstAnswer.handoff_id, second, ...newestFirst.slice(0, 17)]);
+  assert.equal(view.canAnswer, false);
+  assert.equal(database.prepare('SELECT status FROM handoffs WHERE id = ?').get(elsewhere.handoff_id)?.status, 'blocked');
+});
+
 test('CG-12: an MCP sender label cannot resolve a question addressed to the developer', async () => {
   const id = await askHuman();
   const before = storedHandoffs();

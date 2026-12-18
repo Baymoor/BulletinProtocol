@@ -21,6 +21,11 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
     const direction = await activeDirection(projectKey);
 
     // JOIN without a foreign key: shows the goal each brief was written under.
+    // The panel only has room for 20 rows. A question still waiting for the
+    // developer (blocked AND addressed to 'human') sorts first so that newer
+    // messages cannot push it out of view. Other blocked requests are not
+    // lifted. Inside each group the newest row still comes first, with the
+    // higher ID breaking a tie. Once answered, a question sorts normally.
     const result = await sql
       .prepare<Omit<HandoffRow, 'parent_id'> & { direction_goal: string | null }>(
         `SELECT h.id, h.from_ai, h.to_ai, h.status, h.summary, h.next_prompt,
@@ -29,7 +34,8 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
            LEFT JOIN directions d
              ON d.project_key = h.project_key AND d.version = h.direction_version
           WHERE h.issue_key = ? AND h.project_key = ?
-          ORDER BY h.created_at DESC, h.id DESC
+          ORDER BY CASE WHEN h.status = 'blocked' AND h.to_ai = 'human' THEN 0 ELSE 1 END,
+                   h.created_at DESC, h.id DESC
           LIMIT 20`
       )
       .bindParams(issueKey, projectKey)
