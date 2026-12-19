@@ -23,6 +23,7 @@ const APPROVED_UI_KIT = new Set([
   'EmptyState',
   'Heading',
   'Inline',
+  'Link',
   'Lozenge',
   'SectionMessage',
   'Stack',
