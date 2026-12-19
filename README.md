@@ -1,39 +1,48 @@
-# Forge Hello World
+# Bulletin Protocol
 
-This project contains a Forge app written in JavaScript that displays `Hello World!` in a Jira global page.
+A Jira app for developers working with several AI agents. The project lead publishes a direction in Jira. One agent can leave its work and a next step on an issue. Another can retrieve both through Atlassian MCP, even when the agents use different providers.
 
-See [developer.atlassian.com/platform/forge/](https://developer.atlassian.com/platform/forge) for documentation and tutorials explaining Forge.
+![An agent starts under v1. The lead changes the goal. Bulletin refuses a stale write and returns v2. The revised handoff reaches the next agent.](docs/architecture/pivot.svg)
 
-## Requirements
+## Try a handoff
 
-See [Set up Forge](https://developer.atlassian.com/platform/forge/set-up-forge/) for instructions to get set up.
+Use a test project and an issue both callers can open. Each client needs access to the same Bulletin installation. Replace `DEMO` and `DEMO-1` with your own keys. The first step writes one record.
 
-## Quick start
+1. Ask the sender to read the current direction for `DEMO` and post a handoff on `DEMO-1` to `gemini` with a fresh test word and a request to repeat that word.
+2. In a separate client, ask Gemini to read the open handoffs for `DEMO-1` and repeat the requested word in chat. Keep the sender's conversation separate.
+3. Open **Bulletin Protocol** on the issue and select **Refresh**. Compare the ID, text, recipient and direction version with the agent's result. A response in chat leaves the handoff open.
 
-- Modify your app frontend by editing the `src/frontend/index.jsx` file.
+A direction applies to the whole project. For a pivot test, use a project set aside for testing. A new direction becomes visible on the next read. An agent working under the old goal can still be running when the change happens. Bulletin checks the version on submission.
 
-- Modify your app backend by editing the `src/resolvers/index.js` file to define resolver functions. See [Forge resolvers](https://developer.atlassian.com/platform/forge/runtime-reference/custom-ui-resolver/) for documentation on resolver functions.
+## Find the implementation
 
-- Build and deploy your app by running:
+| Question | Start here |
+| --- | --- |
+| How do the agents share context? | [MCP inputs, results and failure cases](docs/architecture/contract.md) |
+| What does Forge SQL persist? | [Three-table relationship diagram](docs/architecture/forge-sql.svg) and [schema](src/schema.ts) |
+| Who can steer the project? | [Project tab](docs/specs/CG-11.md), [issue panel](src/resolvers.ts) and [versioned saves](src/direction.ts) |
+| What happens after a pivot? | [Stale handoff checks](docs/specs/CG-10.md) |
+| How does the lead answer an agent? | [Decision requests](docs/specs/CG-12.md) |
+| How do we test it? | [Test plan](docs/test-plan.md) and [local checks](test/) |
+
+## Local checks
+
+With Node.js 24 and npm, run the following in the project root.
+
+```sh
+npm ci
+npm run check
 ```
-forge deploy
+
+This compiles TypeScript and runs Node's test runner. The integration tests use SQLite and simulated Forge and Jira calls. Deployment, Jira permissions and real MCP clients need separate tests.
+
+## Forge development
+
+Follow [Atlassian's Forge setup guide](https://developer.atlassian.com/platform/forge/set-up-forge/) and use an app and environment you are authorised to manage. Run `forge lint` before deploying. For an approved development installation, replace the example site below.
+
+```sh
+forge deploy --non-interactive --environment development
+forge install --non-interactive --site example.atlassian.net --product jira --environment development
 ```
 
-- Install your app in an Atlassian site by running:
-```
-forge install
-```
-
-- Develop your app by running `forge tunnel` to proxy invocations locally:
-```
-forge tunnel
-```
-
-### Notes
-- Use the `forge deploy` command when you want to persist code changes.
-- Use the `forge install` command when you want to install the app on a new site.
-- Once the app is installed on a site, the site picks up the new app changes you deploy without needing to rerun the install command.
-
-## Support
-
-See [Get help](https://developer.atlassian.com/platform/forge/get-help/) for how to get help and provide feedback.
+An installed app also needs [MCP tool exposure and client authorisation](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/). See [Forge tunnelling](https://developer.atlassian.com/platform/forge/tunneling/) for local debugging.
