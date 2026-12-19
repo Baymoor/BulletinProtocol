@@ -24,6 +24,9 @@ const App = () => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [newDirection, setNewDirection] = useState<Direction | null>(null);
+  // The ID of a question whose answer was just refused because it already had
+  // one. While it is set, a notice above the list explains what happened.
+  const [answeredQuestion, setAnsweredQuestion] = useState<number | null>(null);
   // A second click can arrive before the first state update is rendered.
   const submitting = useRef(false);
   const refresh = () => setAttempt(current => current + 1);
@@ -46,6 +49,7 @@ const App = () => {
     setDraft(null);
     setError(null);
     setNewDirection(null);
+    setAnsweredQuestion(null);
     setData(null);
     refresh();
   };
@@ -67,6 +71,14 @@ const App = () => {
       } else if (result.error === 'STALE_DIRECTION' && result.direction) {
         // Preserve the draft. Only the developer can adopt the new version.
         setNewDirection(result.direction);
+      } else if (result.error === 'NOT_PENDING') {
+        // The question already has an answer: from an earlier save that stopped
+        // halfway, from a lost response or from another tab. The server stored
+        // nothing new and the question is closed. That is not a failure. Leave
+        // the form, load the panel again and explain it above the list. The
+        // notice is set after closeDraft, which clears any earlier one.
+        closeDraft();
+        setAnsweredQuestion(draft.question.id);
       } else {
         setError(result.message);
       }
@@ -135,16 +147,36 @@ const App = () => {
   }
 
   return (
-    <DirectionOverview
-      direction={data.direction}
-      handoffs={data.handoffs}
-      refreshing={refreshing}
-      onRefresh={refresh}
-      onSteer={data.canSteer ? () => setEditingDirection(true) : undefined}
-      onAnswer={data.canAnswer ? question => setDraft({
-        question, base: data.direction, decision: '', nextStep: '',
-      }) : undefined}
-    />
+    <Stack space="space.150">
+      {/* Nothing was lost, so this is information and not an error. The notice
+          is about the last save only: the next refresh or form clears it. */}
+      {answeredQuestion !== null && (
+        <SectionMessage
+          appearance="information"
+          title="An earlier answer is already saved"
+          testId="decision-already-answered"
+        >
+          <Text>
+            Question #{answeredQuestion} already had an answer. That answer was kept, and what
+            you just sent was not saved.
+          </Text>
+          <Text>The question is marked done.</Text>
+        </SectionMessage>
+      )}
+      <DirectionOverview
+        direction={data.direction}
+        handoffs={data.handoffs}
+        refreshing={refreshing}
+        onRefresh={() => {
+          setAnsweredQuestion(null);
+          refresh();
+        }}
+        onSteer={data.canSteer ? () => setEditingDirection(true) : undefined}
+        onAnswer={data.canAnswer ? question => setDraft({
+          question, base: data.direction, decision: '', nextStep: '',
+        }) : undefined}
+      />
+    </Stack>
   );
 };
 

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type { ReactElement } from 'react';
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'react-test-renderer';
 
 // Replace only the Forge platform boundary. The app still executes its own
 // query text, key validation, permission checks, version guard and resolver.
@@ -57,9 +59,46 @@ mock.module('@forge/sql', { exports: {
 } });
 mock.module('@forge/events', { exports: { Queue: class {} } });
 
+// Three tests also run the Jira panel itself (added by Claude Fable 5.2 on
+// 2026-12-19). Each UI Kit component becomes a plain element that keeps its
+// name and props. Add a name here when the panel starts using another one.
+const uiKit = [
+  'Badge', 'Box', 'Button', 'ButtonGroup', 'EmptyState', 'ErrorMessage', 'Form', 'FormFooter', 'FormHeader',
+  'FormSection', 'Heading', 'HelperMessage', 'Inline', 'Label', 'Link', 'Lozenge', 'SectionMessage', 'Stack',
+  'Text', 'TextArea',
+];
+// The panel file hands its top element to Forge as soon as it is loaded. Keep
+// that element so a test can render it with React's test renderer.
+let panelElement!: ReactElement;
+// The panel's bridge calls go to the real resolver, as the lead on CG-8. Each
+// call is remembered so a test can wait until the panel has finished.
+let bridgeCalls: Promise<unknown>[];
+// Name a resolver here to lose its next response on the way back: the server
+// finishes its work, but the panel only sees a failed call.
+let loseResponseTo: string | undefined;
+function invoke(functionKey: string, payload?: unknown) {
+  let call = handler({
+    call: { functionKey, payload },
+    context: { extension: { issue: { key: 'CG-8' }, project: { key: 'CG' } } },
+  }, actor);
+  if (functionKey === loseResponseTo) {
+    loseResponseTo = undefined;
+    call = call.then(() => { throw new Error('Simulated lost response'); });
+  }
+  bridgeCalls.push(call);
+  return call;
+}
+mock.module('@forge/react', { exports: {
+  default: { render: (element: ReactElement) => { panelElement = element; } },
+  xcss: (style: unknown) => style,
+  ...Object.fromEntries(uiKit.map(name => [name, name])),
+} });
+mock.module('@forge/bridge', { exports: { makeInvoke: () => invoke } });
+
 const { CREATE_ARTIFACTS, CREATE_DIRECTIONS, CREATE_HANDOFFS }: typeof import('../src/schema') = require('../src/schema');
 const { getDirection, listHandoffs, postHandoff, listAttachments }: typeof import('../src/tools') = require('../src/tools');
 const { handler }: typeof import('../src/resolvers') = require('../src/resolvers');
+require('../src/frontend/index');
 
 beforeEach(() => {
   jiraStatus = 200;
@@ -67,6 +106,8 @@ beforeEach(() => {
   deniedIssue = undefined;
   statements = 0;
   beforeStatement = () => {};
+  bridgeCalls = [];
+  loseResponseTo = undefined;
   canonicalKey = undefined;
   database = new DatabaseSync(':memory:');
   // Run the app's DDL with SQLite's primary key syntax and without MySQL's
@@ -506,6 +547,233 @@ test('CG-12/10: reject a stale decision, accept a reviewed answer once and read 
   assert.equal(answer.summary, 'Use links.');
   assert.equal(answer.next_prompt, 'Update the spec.');
   assert.equal(answer.direction_version, 1);
+});
+
+test('CG-12: an answer stored without closing its question is finished by the next attempt', async () => {
+  const id = await askHuman();
+  // Saving an answer takes two statements: store the answer, then close the
+  // question. Stop the first save between them, as an outage or timeout could.
+  beforeStatement = (sql) => {
+    if (!/^\s*UPDATE handoffs SET status/i.test(sql)) return;
+    beforeStatement = () => {};
+    throw new Error('Simulated interruption');
+  };
+  assert.equal((await submitDecision(id)).error, 'INTERNAL_ERROR');
+  const interrupted = storedHandoffs();
+  assert.deepEqual(interrupted.map(row => [row.status, row.parent_id]), [['blocked', null], ['open', id]]);
+
+  // Someone who is not the lead cannot finish the save for the lead.
+  assert.equal((await submitDecision(id, {}, colleague)).error, 'ACCESS_DENIED');
+  assert.deepEqual(storedHandoffs(), interrupted);
+
+  // Regression: every later attempt used to be refused while the question
+  // stayed blocked. The lead tries again, this time with other words. The
+  // question is closed and the answer stored first stays the only one.
+  const retry = await submitDecision(id, { decision: 'Use uploads.', nextStep: 'Skip the spec.' });
+  assert.equal(retry.error, 'NOT_PENDING');
+  const finished = storedHandoffs();
+  assert.deepEqual(finished, [{ ...interrupted[0], status: 'done' }, interrupted[1]]);
+  assert.equal(finished[1].summary, 'Use links.');
+
+  // Jira stops asking, no agent sees a waiting question, and the agent that
+  // asked finds the answer exactly once.
+  assert.equal((await panelRows()).canAnswer, false);
+  const waiting = await listHandoffs({ ...issue, status: 'blocked', toAi: 'human' }, colleague);
+  assert.ok(waiting.ok);
+  assert.equal(waiting.handoffs.length, 0);
+  const inbox = await listHandoffs({ ...issue, toAi: handoff.fromAi }, colleague);
+  assert.ok(inbox.ok);
+  assert.deepEqual(inbox.handoffs.map(row => [row.reply_to, row.summary]), [[id, 'Use links.']]);
+
+  // One more attempt finds nothing left to do.
+  assert.equal((await submitDecision(id)).error, 'NOT_PENDING');
+  assert.deepEqual(storedHandoffs(), finished);
+});
+
+// ---------- The Jira panel on top of the resolver ----------
+// Added by Claude Fable 5.2 on 2026-12-19. The next three tests click through
+// the real panel (src/frontend/index.tsx). Only the Forge packages are
+// replaced, so the resolver, the tools and the SQL all run.
+
+// The text inside one part of the panel.
+const textOf = (node: ReactTestInstance): string =>
+  node.children.map(child => (typeof child === 'string' ? child : textOf(child))).join('');
+
+// Wait until every bridge call the panel started has finished and the panel
+// has drawn the result. A result can start another call, so look again.
+async function settle() {
+  while (bridgeCalls.length > 0) {
+    const running = bridgeCalls.splice(0);
+    await act(async () => { await Promise.allSettled(running); });
+  }
+}
+
+// Open the panel as the lead and wait for its first load. The returned
+// helpers each do one thing the lead does, or read what is on the screen.
+async function openPanel() {
+  let screen!: ReactTestRenderer;
+  await act(async () => { screen = create(panelElement); });
+  await settle();
+  const shown = (testId: string) => screen.root.findAllByProps({ testId });
+  const does = async (action: () => void) => {
+    await act(async () => { action(); });
+    await settle();
+  };
+  const isA = (kind: string) => (node: ReactTestInstance) => String(node.type) === kind;
+  return {
+    shown,
+    click: (testId: string) => does(() => screen.root.findByProps({ testId }).props.onClick()),
+    clickButton: (label: RegExp) =>
+      does(() => screen.root.find(node => isA('Button')(node) && label.test(textOf(node))).props.onClick()),
+    type: (testId: string, value: string) =>
+      does(() => screen.root.findByProps({ testId }).props.onChange({ target: { value } })),
+    send: () => does(() => screen.root.find(isA('Form')).props.onSubmit()),
+    // The handoff IDs in the order the panel lists them.
+    cards: () => screen.root
+      .findAll(node => isA('Box')(node) && String(node.props.testId).startsWith('handoff-card-'))
+      .map(card => Number(String(card.props.testId).replace('handoff-card-', ''))),
+    // The labels on one handoff, for example ['blocked', 'Needs decision', 'v0'].
+    labels: (id: number) => screen.root.findByProps({ testId: 'handoff-card-' + id }).findAll(isA('Lozenge')).map(textOf),
+    close: () => act(async () => { screen.unmount(); }),
+  };
+}
+
+test('CG-12: after an interrupted save the panel reloads by itself and says an answer was already saved', async () => {
+  const id = await askHuman();
+  const ui = await openPanel();
+  try {
+    // The lead opens the waiting question and types an answer.
+    assert.deepEqual(ui.labels(id), ['blocked', 'Needs decision', 'v0']);
+    await ui.click('answer-' + id);
+    await ui.type('decision-input', 'Use links.');
+    await ui.type('next-step-input', 'Update the spec.');
+
+    // The first save stores the answer and stops before it closes the
+    // question. The form reports an ordinary error and keeps the text.
+    beforeStatement = (sql) => {
+      if (!/^\s*UPDATE handoffs SET status/i.test(sql)) return;
+      beforeStatement = () => {};
+      throw new Error('Simulated interruption');
+    };
+    await ui.send();
+    assert.equal(ui.shown('decision-form-error').length, 1);
+    assert.equal(ui.shown('decision-input')[0].props.value, 'Use links.');
+    const interrupted = storedHandoffs();
+    assert.deepEqual(interrupted.map(row => [row.status, row.parent_id]), [['blocked', null], ['open', id]]);
+    // Meanwhile an agent asks a second question on the same issue.
+    const next = await askHuman();
+
+    // The lead sends again. Nothing new is stored. The form closes and the
+    // panel loads again by itself, with a notice instead of a second error.
+    await ui.send();
+    assert.equal(ui.shown('decision-form-' + id).length, 0);
+    const [notice] = ui.shown('decision-already-answered');
+    assert.ok(notice, 'The panel should say that an earlier answer is already saved');
+    assert.equal(notice.props.appearance, 'information');
+    assert.match(notice.props.title, /earlier answer is already saved/);
+    assert.match(textOf(notice), new RegExp('#' + id + ' already had an answer'));
+    assert.match(textOf(notice), /not saved/);
+
+    // The reloaded list shows the first question as done and its stored answer
+    // once. Only the second question still asks for an answer.
+    const [question, answer, waiting, ...extra] = storedHandoffs();
+    assert.deepEqual([question, answer], [{ ...interrupted[0], status: 'done' }, interrupted[1]]);
+    assert.deepEqual([waiting.id, waiting.status, extra.length], [next, 'blocked', 0]);
+    const answerId = Number(answer.id);
+    assert.deepEqual(ui.cards(), [next, answerId, id]);
+    assert.deepEqual(ui.labels(id), ['done', 'v0']);
+    assert.match(textOf(ui.shown('handoff-card-' + answerId)[0]), /Use links\./);
+    assert.equal(ui.shown('answer-' + id).length, 0);
+
+    // The second question is answered as usual. Afterwards the notice is gone.
+    await ui.click('answer-' + next);
+    await ui.type('decision-input', 'Keep the links.');
+    await ui.type('next-step-input', 'Carry on.');
+    await ui.send();
+    assert.equal(ui.shown('decision-form-' + next).length, 0);
+    assert.equal(ui.shown('decision-already-answered').length, 0);
+    assert.deepEqual(ui.labels(next), ['done', 'v0']);
+    assert.equal(storedHandoffs().length, 4);
+  } finally {
+    await ui.close();
+  }
+});
+
+test('CG-12: a lost response is explained the same way, and the notice survives a failed reload', async () => {
+  const id = await askHuman();
+  const ui = await openPanel();
+  try {
+    await ui.click('answer-' + id);
+    await ui.type('decision-input', 'Use links.');
+    await ui.type('next-step-input', 'Update the spec.');
+
+    // The server stores the answer and closes the question, but its response
+    // never reaches the panel. The form cannot tell, and says so.
+    loseResponseTo = 'answerDecision';
+    await ui.send();
+    assert.match(textOf(ui.shown('decision-form-error')[0]), /Could not confirm the save/);
+    assert.equal(ui.shown('decision-already-answered').length, 0);
+    const saved = storedHandoffs();
+    assert.deepEqual(saved.map(row => [row.status, row.parent_id]), [['done', null], ['open', id]]);
+
+    // The lead sends again, and this time the reload that follows fails too.
+    // The panel offers Try again. After it the explanation is still there.
+    loseResponseTo = 'getPanelData';
+    await ui.send();
+    assert.equal(ui.shown('decision-form-' + id).length, 0);
+    await ui.clickButton(/Try again/);
+    assert.equal(ui.shown('decision-already-answered').length, 1);
+    assert.deepEqual(ui.labels(id), ['done', 'v0']);
+    assert.deepEqual(storedHandoffs(), saved);
+
+    // The notice is about the last save only. The next refresh clears it.
+    await ui.click('direction-refresh-button');
+    assert.equal(ui.shown('decision-already-answered').length, 0);
+    assert.deepEqual(ui.labels(id), ['done', 'v0']);
+  } finally {
+    await ui.close();
+  }
+});
+
+test('CG-12: another failure or a pivot during an answer keeps its own message and its form', async () => {
+  const id = await askHuman();
+  const ui = await openPanel();
+  try {
+    await ui.click('answer-' + id);
+    await ui.type('decision-input', 'Use links.');
+    await ui.type('next-step-input', 'Update the spec.');
+    const before = storedHandoffs();
+
+    // Another failure: someone else has become the project lead. The form
+    // shows an error as before, and the lead may try again.
+    projectLead = 'bob';
+    await ui.send();
+    assert.equal(ui.shown('decision-form-error').length, 1);
+    assert.equal(ui.shown('decision-already-answered').length, 0);
+    assert.equal(ui.shown('decision-submit-button')[0].props.isDisabled, false);
+    projectLead = 'alice';
+
+    // A pivot while the form is open: sending waits for a review, as before.
+    setDirection(1);
+    await ui.send();
+    assert.equal(ui.shown('decision-form-error').length, 0);
+    assert.equal(ui.shown('decision-already-answered').length, 0);
+    assert.equal(ui.shown('decision-submit-button')[0].props.isDisabled, true);
+    assert.equal(ui.shown('decision-input')[0].props.value, 'Use links.');
+    assert.deepEqual(storedHandoffs(), before);
+
+    // After the review the same text is saved under the new version. The form
+    // closes by itself and the reloaded panel shows the question as done.
+    await ui.clickButton(/Review my draft against v1/);
+    await ui.send();
+    assert.equal(ui.shown('decision-form-' + id).length, 0);
+    assert.deepEqual(ui.labels(id), ['done', 'Pre-pivot v0']);
+    const [, answer, ...extra] = storedHandoffs();
+    assert.deepEqual([answer.summary, answer.direction_version, answer.parent_id], ['Use links.', 1, id]);
+    assert.deepEqual(extra, []);
+  } finally {
+    await ui.close();
+  }
 });
 
 const submitDirection = (values: Record<string, unknown> = {}, user = actor, project = 'CG') =>
