@@ -3,18 +3,10 @@
 import { sql, type UpdateQueryResponse } from '@forge/sql';
 import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access';
 import type { Direction, HandoffStatus } from './contracts';
+import { activeDirection } from './direction';
 
 type Input = Record<string, unknown>;
 type Invocation = { principal?: { accountId?: string }; accountId?: string };
-
-interface DirectionRow {
-  version: number;
-  goal: string;
-  constraints_text: string | null;
-  agent_instructions: string | null;
-  pivot_reason: string | null;
-  created_at: string;
-}
 
 export interface HandoffRow {
   id: number;
@@ -98,30 +90,6 @@ const tool = <Result>(name: string, handler: (input: Input, accountId: string) =
       return fail('INTERNAL_ERROR', 'The request failed. Check app consent and try again.');
     }
   };
-
-// Call only after Jira confirms access to this project or one of its issues.
-export const activeDirection = async (projectKey: string): Promise<Direction> => {
-  const rows = await query<DirectionRow>(
-    `SELECT version, goal, constraints_text, agent_instructions, pivot_reason, created_at
-       FROM directions
-      WHERE project_key = ?
-      ORDER BY version DESC
-      LIMIT 1`,
-    projectKey
-  );
-  if (rows.length === 0) {
-    return { version: 0, goal: null, constraints: null, agent_instructions: null, pivot_reason: null, since: null };
-  }
-  const row = rows[0];
-  return {
-    version: Number(row.version),
-    goal: row.goal,
-    constraints: row.constraints_text,
-    agent_instructions: row.agent_instructions,
-    pivot_reason: row.pivot_reason,
-    since: row.created_at,
-  };
-};
 
 // ---------- tool 1: get-direction ----------
 

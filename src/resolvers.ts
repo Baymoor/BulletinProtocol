@@ -2,9 +2,9 @@
 
 import { makeResolver, type Request } from '@forge/resolver';
 import { sql } from '@forge/sql';
-import { activeDirection, recordDecision, type HandoffRow } from './tools';
+import { recordDecision, type HandoffRow } from './tools';
 import { isProjectLead, requireIssue } from './access';
-import { changeDirection } from './direction';
+import { activeDirection, changeDirection } from './direction';
 import type {
   DecisionInput, DecisionResult, PanelData, PanelResolvers, SaveDirectionInput, SaveDirectionResult,
 } from './contracts';
@@ -104,6 +104,7 @@ async function saveDirection({ context, payload }: Request<SaveDirectionInput>):
     agentInstructions: payload?.agentInstructions,
     pivotReason: payload?.pivotReason,
   }, {
+    surface: 'issue',
     accountId: context.accountId,
     issueKey: context.extension?.issue?.key,
     projectKey: context.extension?.project?.key,

@@ -1,16 +1,51 @@
 // CG-9: set the first project direction, or change it (a "pivot").
 //
-// Only the Jira panel resolver calls this module. It is deliberately not part
-// of tools.ts and has no entry in the manifest, so an agent connected through
-// MCP has no tool that can reach it.
+// The project tab, issue panel and MCP share one direction read. Only
+// the two Jira resolvers can publish a direction. MCP exposes no such action.
 //
 // A direction is never updated. Every save is one INSERT of the next version,
 // so earlier versions and the handoffs written under them stay as they were.
 
 import { sql, type UpdateQueryResponse } from '@forge/sql';
 import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue } from './access';
-import { activeDirection } from './tools';
 import { DIRECTION_LIMITS, type Direction, type SaveDirectionResult } from './contracts';
+
+interface DirectionRow {
+  version: number;
+  goal: string;
+  constraints_text: string | null;
+  agent_instructions: string | null;
+  pivot_reason: string | null;
+  created_at: string;
+}
+
+// Only call after verifying access to the project or its Jira issue. Read
+// one version at a time so opening a tab never downloads the whole history.
+export async function readDirection(projectKey: string, version?: number): Promise<Direction | null> {
+  const result = await sql.prepare<DirectionRow>(
+    `SELECT version, goal, constraints_text, agent_instructions, pivot_reason, created_at
+       FROM directions
+      WHERE project_key = ?${version === undefined ? '' : ' AND version = ?'}
+      ORDER BY version DESC
+      LIMIT 1`
+  ).bindParams(projectKey, ...(version === undefined ? [] : [version])).execute();
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    version: Number(row.version),
+    goal: row.goal,
+    constraints: row.constraints_text,
+    agent_instructions: row.agent_instructions,
+    pivot_reason: row.pivot_reason,
+    since: row.created_at,
+  };
+}
+
+export async function activeDirection(projectKey: string): Promise<Direction> {
+  return (await readDirection(projectKey)) ?? {
+    version: 0, goal: null, constraints: null, agent_instructions: null, pivot_reason: null, since: null,
+  };
+}
 
 // Where the request came from. The resolver fills this from the Forge
 // invocation context, never from the form, so a caller cannot choose another
@@ -18,9 +53,8 @@ import { DIRECTION_LIMITS, type Direction, type SaveDirectionResult } from './co
 // because this module checks them itself instead of trusting the resolver.
 export type DirectionCaller = {
   accountId: unknown;
-  issueKey: unknown;
   projectKey: unknown;
-};
+} & ({ surface: 'issue'; issueKey: unknown } | { surface: 'project' });
 
 // The form's values after validation: trimmed, within the length limits, and
 // with empty optional texts turned into null for the database.
@@ -91,13 +125,16 @@ function validate(input: unknown): CheckedInput | { problem: string } {
 // If any step fails or cannot be completed, nothing is written.
 export async function changeDirection(input: unknown, caller: DirectionCaller): Promise<SaveDirectionResult> {
   try {
-    // 1. The request must come from a signed-in user on a Jira issue whose
-    //    key belongs to the panel's project.
+    // The resolver supplies the entry point. Missing issue context must
+    // never turn a panel invocation into a project-level request.
     const accountId = typeof caller.accountId === 'string' ? caller.accountId.trim() : '';
-    const { issueKey, projectKey } = caller;
-    if (!accountId || typeof issueKey !== 'string' || typeof projectKey !== 'string'
-        || !ISSUE_KEY.test(issueKey) || !PROJECT_KEY.test(projectKey)
-        || issueKey.split('-')[0] !== projectKey) {
+    const { projectKey } = caller;
+    if (!accountId || typeof projectKey !== 'string' || !PROJECT_KEY.test(projectKey)) {
+      throw new AccessDenied();
+    }
+    const issueKey = caller.surface === 'issue' ? caller.issueKey : undefined;
+    if (caller.surface !== 'project' && (typeof issueKey !== 'string' || !ISSUE_KEY.test(issueKey)
+        || issueKey.split('-')[0] !== projectKey)) {
       throw new AccessDenied();
     }
 
@@ -106,12 +143,12 @@ export async function changeDirection(input: unknown, caller: DirectionCaller): 
     if ('problem' in checked) return fail('INVALID_INPUT', checked.problem);
     const { baseVersion } = checked;
 
-    // 3. Ask Jira, as the signed-in user, on every save. The panel may have
-    //    shown the button minutes ago. Since then the user can have lost
-    //    access to the issue, or the project can have a different lead.
-    //    Provisional policy: only the current project lead may steer.
-    const issue = await requireIssue(issueKey);
-    if (issue.projectKey !== projectKey) throw new AccessDenied();
+    // Both entry points recheck Browse Projects and the current lead via
+    // Jira as the signed-in user. An issue panel also needs issue access.
+    if (typeof issueKey === 'string') {
+      const issue = await requireIssue(issueKey);
+      if (issue.projectKey !== projectKey) throw new AccessDenied();
+    }
     if (!(await isProjectLead(projectKey, accountId))) throw new AccessDenied();
 
     // 4. Early conflict check. It gives a quick, clear answer in the common
@@ -170,40 +207,15 @@ export async function changeDirection(input: unknown, caller: DirectionCaller): 
 
     // 7. Return exactly the row this save wrote. Reading "the newest" here
     //    could return an even later version saved by someone else.
-    const result = await sql
-      .prepare<{
-        version: number;
-        goal: string;
-        constraints_text: string | null;
-        agent_instructions: string | null;
-        pivot_reason: string | null;
-        created_at: string;
-      }>(
-        `SELECT version, goal, constraints_text, agent_instructions, pivot_reason, created_at
-           FROM directions
-          WHERE project_key = ? AND version = ?`
-      )
-      .bindParams(projectKey, baseVersion + 1)
-      .execute();
-    const row = result.rows[0];
-    if (!row) throw new Error('The saved direction could not be read back.');
-    return {
-      ok: true,
-      direction: {
-        version: Number(row.version),
-        goal: row.goal,
-        constraints: row.constraints_text,
-        agent_instructions: row.agent_instructions,
-        pivot_reason: row.pivot_reason,
-        since: row.created_at,
-      },
-    };
+    const direction = await readDirection(projectKey, baseVersion + 1);
+    if (!direction) throw new Error('The saved direction could not be read back.');
+    return { ok: true, direction };
   } catch (error) {
     // Fail closed: every unexpected problem ends here without a success
     // answer. One message covers a hidden issue, a missing issue and a user
     // who is not the lead, so the answer reveals nothing about the issue.
     if (error instanceof AccessDenied) {
-      return fail('ACCESS_DENIED', 'Only the Jira project lead can change the direction, from an issue they can open.');
+      return fail('ACCESS_DENIED', 'Only the current Jira project lead with access can change the direction.');
     }
     // Log the kind of error only. The text could contain project details.
     console.error('saveDirection failed:', error instanceof Error ? error.name : 'Unknown error');
@@ -212,6 +224,6 @@ export async function changeDirection(input: unknown, caller: DirectionCaller): 
     }
     // The wording covers the rare case where the row was written but could
     // not be read back: the developer reloads and sees what is really stored.
-    return fail('INTERNAL_ERROR', 'The save could not be confirmed. Reload the issue to see the current direction.');
+    return fail('INTERNAL_ERROR', 'The save could not be confirmed. Refresh to see the current direction.');
   }
 }

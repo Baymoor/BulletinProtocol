@@ -76,3 +76,14 @@ export type PanelResolvers = {
   answerDecision: (input: DecisionInput) => DecisionResult;
   saveDirection: (input: SaveDirectionInput) => SaveDirectionResult;
 };
+
+// The project view has no issue context. A separate response type also
+// prevents handoff details or counts from creeping into this read path.
+export type ProjectData =
+  | { ready: false }
+  | { ready: true; canSteer: boolean; direction: Direction; earlier: Direction | null };
+
+export type ProjectResolvers = {
+  getProjectData: (input: { earlierVersion?: number }) => ProjectData;
+  saveProjectDirection: (input: SaveDirectionInput) => SaveDirectionResult;
+};

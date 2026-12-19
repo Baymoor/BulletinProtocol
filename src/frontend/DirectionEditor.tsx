@@ -4,6 +4,7 @@ import DirectionForm from './DirectionForm';
 
 interface DirectionEditorProps {
   initial: Direction;
+  copyFrom?: Direction;
   save: (input: SaveDirectionInput) => Promise<SaveDirectionResult>;
   onClose: () => void;
 }
@@ -11,12 +12,14 @@ interface DirectionEditorProps {
 // Keep the edit separate from the latest server value. Opening a form takes
 // one snapshot. A later render must never silently move that draft to a new
 // version, even if the parent panel has refreshed in the meantime.
-export default function DirectionEditor({ initial, save, onClose }: DirectionEditorProps) {
+export default function DirectionEditor({ initial, copyFrom = initial, save, onClose }: DirectionEditorProps) {
   const [draft, setDraft] = useState<SaveDirectionInput>(() => ({
+    // History supplies editable text only. Publishing must still compete
+    // against the version that was active when the draft was opened.
     baseVersion: initial.version,
-    goal: initial.goal ?? '',
-    constraints: initial.constraints ?? '',
-    agentInstructions: initial.agent_instructions ?? '',
+    goal: copyFrom.goal ?? '',
+    constraints: copyFrom.constraints ?? '',
+    agentInstructions: copyFrom.agent_instructions ?? '',
     // A previous pivot explains the old goal, not the change being proposed.
     pivotReason: '',
   }));

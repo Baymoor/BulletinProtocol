@@ -200,8 +200,11 @@ function HandoffCard({ handoff, onAnswer }: {
   );
 }
 
-// Main CG-11 Direction Board overview component.
-function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer, onAnswer }: DirectionOverviewProps) {
+// Both Jira views show the same current goal and controls. The project
+// page supplies only these props and never needs an issue or its handoffs.
+type SummaryProps = Pick<DirectionOverviewProps, 'direction' | 'refreshing' | 'onRefresh' | 'onSteer'>;
+
+export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: SummaryProps) {
   const goal = nonEmpty(direction.goal);
   const constraints = nonEmpty(direction.constraints);
   const agentInstructions = nonEmpty(direction.agent_instructions);
@@ -211,12 +214,8 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer
   // Version 0 (or a null goal) means no project direction has been saved yet (BR-05).
   const hasDirection = direction.version > 0 && goal !== null;
 
-  // Surface blocked handoffs at the top so the developer can spot decisions immediately (CG-12).
-  const blockedHandoffs = handoffs.filter((handoff) => handoff.status === 'blocked');
-  const prePivotCount = handoffs.filter((handoff) => handoff.prePivot).length;
-
   return (
-    <Stack space="space.250" testId="direction-overview">
+    <Stack space="space.200" testId="direction-summary">
       {/* Top bar: section heading, active direction version badge, and manual refresh control */}
       <Inline spread="space-between" alignBlock="center" shouldWrap space="space.100">
         <Inline space="space.100" alignBlock="center" shouldWrap>
@@ -296,6 +295,17 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer
           </Text>
         </SectionMessage>
       )}
+    </Stack>
+  );
+}
+
+function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer, onAnswer }: DirectionOverviewProps) {
+  const blockedHandoffs = handoffs.filter((handoff) => handoff.status === 'blocked');
+  const prePivotCount = handoffs.filter((handoff) => handoff.prePivot).length;
+
+  return (
+    <Stack space="space.250" testId="direction-overview">
+      <DirectionSummary direction={direction} refreshing={refreshing} onRefresh={onRefresh} onSteer={onSteer} />
 
       {/* Blocked work / decision alert banner: highlights items awaiting human intervention */}
       {blockedHandoffs.length > 0 && (
