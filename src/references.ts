@@ -96,17 +96,20 @@ export function validateHttpsReference(raw: unknown): SingleReferenceResult {
     };
   }
 
-  // Require explicit https:// authority prefix (rejects forms such as "https:example.com").
-  if (!/^https:\/\//i.test(trimmed) || parsed.hostname.length === 0) {
+  // URL() repairs extra slashes and backslashes and allows incomplete
+  // percent escapes. Do not silently point a reviewer at a different
+  // spelling than the one the agent supplied. Check the original too.
+  const authority = /^https:\/\/([^/?#]+)/i.exec(trimmed)?.[1];
+  if (!authority || !parsed.hostname || trimmed.includes('\\') || /%(?![\da-f]{2})/i.test(trimmed)) {
     return {
       ok: false,
       error: 'INVALID_URL',
-      message: 'Reference URL must include https:// and a valid host.',
+      message: 'Use a complete https:// URL with a valid host, path and percent escapes.',
     };
   }
 
   // Prevent accidental secret or token leaks in userinfo (https://user:token@host/...).
-  if (parsed.username.length > 0 || parsed.password.length > 0) {
+  if (authority.includes('@') || parsed.username.length > 0 || parsed.password.length > 0) {
     return {
       ok: false,
       error: 'CREDENTIALS_NOT_ALLOWED',

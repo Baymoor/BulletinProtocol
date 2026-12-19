@@ -638,6 +638,53 @@ async function openPanel() {
   };
 }
 
+test('CG-13: an inline link reaches the second reader and the issue panel exactly, including its fragment', async () => {
+  const url = 'https://example.org/review/file%20A.ts?view=code#L19-L24';
+  const sent = await postHandoff({ ...handoff, summary: 'Check ' + url + '.' }, actor);
+  assert.ok(sent.ok);
+  const read = await listHandoffs({ ...issue, toAi: 'gemini' }, colleague);
+  assert.ok(read.ok);
+  assert.deepEqual(read.handoffs.map(item => item.summary), ['Check ' + url + '.']);
+  const ui = await openPanel();
+  try {
+    const [card] = ui.shown('handoff-card-' + sent.handoff_id);
+    const links = card.findAll(node => String(node.type) === 'Link');
+    assert.deepEqual(links.map(link => link.props.href), [url]);
+    assert.ok(links[0].props.openNewTab);
+    assert.ok(textOf(card).includes('Check ' + url + '.'));
+  } finally { await ui.close(); }
+});
+
+test('CG-13/12: asking separately for a working link preserves the original review across a pivot', async () => {
+  const original = await postHandoff({ ...handoff, summary: 'Review https://example.org/private' }, actor);
+  assert.ok(original.ok);
+  const help = await postHandoff({
+    ...handoff, fromAi: 'gemini', toAi: 'human', status: 'blocked',
+    summary: 'Access denied for #' + original.handoff_id, nextPrompt: 'Please share an accessible copy.',
+  }, colleague);
+  assert.ok(help.ok);
+  const pivot = await submitDirection({ goal: 'Use public links only' });
+  assert.ok(pivot.ok);
+  const stale = await submitDecision(help.handoff_id);
+  assert.equal(stale.error, 'STALE_DIRECTION');
+  const replacement = 'https://example.org/shared#L2-L5';
+  const answer = await submitDecision(help.handoff_id, {
+    directionVersion: pivot.direction.version, decision: 'Review the public copy.', nextStep: replacement,
+  });
+  assert.ok(answer.ok);
+  const inbox = await listHandoffs({ ...issue, toAi: 'gemini' }, colleague);
+  assert.ok(inbox.ok);
+  const prior = inbox.handoffs.find(item => item.id === original.handoff_id);
+  assert.ok(prior?.status === 'open' && prior.pre_pivot);
+  const response = inbox.handoffs.find(item => item.reply_to === help.handoff_id);
+  assert.equal(response?.next_prompt, replacement);
+  assert.equal(response?.direction_version, pivot.direction.version);
+  const view = await panel() as import('../src/contracts').PanelData;
+  assert.ok(view.ready);
+  assert.equal(view.handoffs.find(item => item.id === help.handoff_id)?.status, 'done');
+  assert.equal(view.canAnswer, false);
+});
+
 test('CG-12: after an interrupted save the panel reloads by itself and says an answer was already saved', async () => {
   const id = await askHuman();
   const ui = await openPanel();

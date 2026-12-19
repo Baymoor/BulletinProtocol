@@ -53,6 +53,23 @@ const {
 
 type OverviewHandoff = import('../src/frontend/DirectionOverview').OverviewHandoff;
 
+// URL() tolerates several forms which it silently rewrites. A clickable
+// reference should have a clear destination without depending on repairs.
+test('CG-13: ambiguous authority, malformed escapes and backslashes stay plain text', () => {
+  const invalid = [
+    'https:///example.org/file', 'https://@example.org/file', 'https://example.org/bad%zz',
+    'https://example.org/a\\b', 'https://example.org/a%', 'https://example.org/b%2',
+  ];
+  assert.deepEqual(invalid.filter(value => validateHttpsReference(value).ok), []);
+  for (const value of invalid) {
+    assert.equal(parseReferenceUrlsInput('https://example.org/ok\n' + value).ok, false);
+    assert.deepEqual(extractValidReferences([value]), []);
+    assert.deepEqual(splitInlineHttpsLinks('Read ' + value), [{ kind: 'text', text: 'Read ' + value }]);
+  }
+  const valid = 'HTTPS://example.org/@name/%25?q=a%40b#L2-L4';
+  assert.deepEqual(parseReferenceUrlsInput(valid), { ok: true, references: [valid] });
+});
+
 interface RenderedElement {
   type: unknown;
   props?: Record<string, unknown>;
