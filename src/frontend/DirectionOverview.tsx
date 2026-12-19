@@ -23,12 +23,18 @@ import {
   xcss,
 } from '@forge/react';
 import type { Direction, HandoffStatus, PanelHandoff } from '../contracts';
+import { InlineReferenceText, ReferenceLinkList } from './ReferenceLinks';
+
+// Extends PanelHandoff with optional CG-13 references until contracts.ts adds the field.
+export type OverviewHandoff = PanelHandoff & {
+  references?: readonly string[];
+};
 
 // Props match the success payload of getPanelData in src/contracts.ts plus
 // manual refresh controls supplied by src/frontend/index.tsx.
 export interface DirectionOverviewProps {
   direction: Direction;
-  handoffs: PanelHandoff[];
+  handoffs: readonly OverviewHandoff[];
   refreshing: boolean;
   onRefresh: () => void;
   onSteer?: () => void;
@@ -131,7 +137,7 @@ function DirectionField({ label, value }: { label: string; value: string }) {
 
 // Renders a single handoff card in the issue timeline.
 function HandoffCard({ handoff, onAnswer }: {
-  handoff: PanelHandoff;
+  handoff: OverviewHandoff;
   onAnswer?: DirectionOverviewProps['onAnswer'];
 }) {
   const needsHumanDecision = isHumanDecisionRequest(handoff);
@@ -172,16 +178,19 @@ function HandoffCard({ handoff, onAnswer }: {
           )}
         </Inline>
 
-        {/* Main brief summary written by the sending agent or developer */}
-        <Text>{handoff.summary}</Text>
+        {/* Main brief summary written by the sending agent or developer (with separable inline HTTPS fallback) */}
+        <InlineReferenceText text={handoff.summary} />
 
         {/* Next step or blocking question for the intended recipient */}
         <Stack space="space.025">
           <Text size="small" weight="semibold" color="color.text.subtle">
             {needsHumanDecision ? 'Question for developer' : 'Next step'}
           </Text>
-          <Text>{handoff.nextPrompt}</Text>
+          <InlineReferenceText text={handoff.nextPrompt} />
         </Stack>
+
+        {/* Dedicated CG-13 reference links when present (hidden cleanly when empty) */}
+        <ReferenceLinkList references={handoff.references} handoffId={handoff.id} />
 
         {needsHumanDecision && onAnswer && (
           <Button testId={`answer-${handoff.id}`} onClick={() => onAnswer(handoff)}>
