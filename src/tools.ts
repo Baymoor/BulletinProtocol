@@ -133,7 +133,7 @@ export const getDirection = tool('get-direction', async (payload) => {
     direction,
     hint:
       direction.version === 0
-        ? 'No direction is set for this project yet. Ask the human to set one in Jira. Use directionVersion 0 until then.'
+        ? 'No direction is set for this project yet. Ask the project lead to set one in Jira. Use directionVersion 0 until then.'
         : 'Work toward this goal within these constraints. Pass direction.version as directionVersion in post-handoff.',
   };
 });

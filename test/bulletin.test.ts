@@ -96,6 +96,8 @@ test('CG-8: an unset project returns v0 and a reader can retrieve the exact hand
   const direction = await getDirection({ projectKey: 'cg' }, actor);
   assert.ok(direction.ok);
   assert.equal(direction.direction.version, 0);
+  assert.equal(direction.direction.goal, null);
+  assert.match(direction.hint, /Ask the project lead to set one in Jira/);
   const sent = await postHandoff({ ...handoff, accountId: 'fake' }, actor);
   assert.ok(sent.ok);
   const received = await listHandoffs(issue, colleague);
