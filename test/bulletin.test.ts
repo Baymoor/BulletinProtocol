@@ -163,6 +163,71 @@ test('CG-8: recipient filters narrow results, and issue histories stay separate'
   assert.equal(reply.error, 'UNKNOWN_HANDOFF');
 });
 
+// Added by Claude Fable 5.2 on 2026-12-19: a handoff takes one reply.
+test('CG-8: a handoff takes one reply, and a second one is refused without changing history', async () => {
+  const parent = await postHandoff(handoff, actor);
+  assert.ok(parent.ok);
+  const reply = {
+    ...handoff, fromAi: 'gemini', toAi: 'claude', replyTo: parent.handoff_id, summary: 'Reviewed the diagram.',
+  };
+  const first = await postHandoff(reply, colleague);
+  assert.ok(first.ok);
+  const answered = storedHandoffs();
+  assert.deepEqual(answered.map(row => [row.status, row.parent_id]), [['done', null], ['open', parent.handoff_id]]);
+
+  // Regression: a second reply used to be stored next to the first. Try the
+  // same reply again, then another agent with other words.
+  for (const again of [reply, { ...reply, fromAi: 'chatgpt', summary: 'I reviewed it too.' }]) {
+    const refused = await postHandoff(again, actor);
+    assert.ok(!refused.ok);
+    assert.equal(refused.error, 'ALREADY_ANSWERED');
+    assert.equal(refused.answered_by, first.handoff_id);
+    assert.ok(refused.message.includes('handoff ' + first.handoff_id));
+    assert.deepEqual(storedHandoffs(), answered);
+  }
+
+  // The reply is a handoff of its own, so its recipient can answer it once.
+  const back = await postHandoff({ ...handoff, replyTo: first.handoff_id, summary: 'Fixed the labels.' }, actor);
+  assert.ok(back.ok);
+  assert.deepEqual(storedHandoffs().map(row => [row.id, row.status, row.parent_id]), [
+    [parent.handoff_id, 'done', null], [first.handoff_id, 'done', parent.handoff_id],
+    [back.handoff_id, 'open', first.handoff_id],
+  ]);
+});
+
+test('CG-8: a reply stored without closing its handoff is finished by the next attempt', async () => {
+  const parent = await postHandoff(handoff, actor);
+  assert.ok(parent.ok);
+  const reply = {
+    ...handoff, fromAi: 'gemini', toAi: 'claude', replyTo: parent.handoff_id, summary: 'Reviewed the diagram.',
+  };
+  // Saving a reply takes two statements: store the reply, then close the
+  // handoff it answers. Stop the first save between them.
+  beforeStatement = (sql) => {
+    if (!/^\s*UPDATE handoffs SET status/i.test(sql)) return;
+    beforeStatement = () => {};
+    throw new Error('Simulated interruption');
+  };
+  const stopped = await postHandoff(reply, colleague);
+  assert.ok(!stopped.ok);
+  assert.equal(stopped.error, 'INTERNAL_ERROR');
+  const interrupted = storedHandoffs();
+  assert.deepEqual(interrupted.map(row => [row.status, row.parent_id]), [['open', null], ['open', parent.handoff_id]]);
+
+  // Regression: posting again used to add a second, identical reply. Now the
+  // attempt is refused, the handoff is closed and the first reply stays alone.
+  const retry = await postHandoff(reply, colleague);
+  assert.ok(!retry.ok);
+  assert.equal(retry.error, 'ALREADY_ANSWERED');
+  assert.equal(retry.answered_by, interrupted[1].id);
+  assert.deepEqual(storedHandoffs(), [{ ...interrupted[0], status: 'done' }, interrupted[1]]);
+
+  // The agent that asked finds the reply exactly once.
+  const inbox = await listHandoffs({ ...issue, toAi: 'claude' }, actor);
+  assert.ok(inbox.ok);
+  assert.deepEqual(inbox.handoffs.map(row => [row.reply_to, row.summary]), [[parent.handoff_id, 'Reviewed the diagram.']]);
+});
+
 test('N2: user identity must come from the Forge invocation, never an input or a label', async () => {
   const result = await postHandoff({ ...handoff, accountId: 'alice', fromAi: 'human' }, {});
   assert.ok(!result.ok);

@@ -46,7 +46,7 @@ const MAX_LIMIT = 25;
 
 // ---------- helpers ----------
 
-const fail = (error: string, message: string, extra: { direction?: Direction } = {}) =>
+const fail = (error: string, message: string, extra: { direction?: Direction; answered_by?: number } = {}) =>
   ({ ok: false as const, error, message, ...extra });
 
 // post-handoff checks the version twice. Both checks give this same answer.
@@ -77,6 +77,24 @@ const query = async <Row>(statement: string, ...params: (number | string | null)
 // safe to repeat after a save that stopped halfway.
 const closeHandoff = (id: number, issueKey: string) =>
   query(`UPDATE handoffs SET status = 'done' WHERE id = ? AND issue_key = ?`, id, issueKey);
+
+// A handoff takes one reply. Refuse a second one and name the reply that
+// already exists, so the agent reads that one instead of posting again.
+const alreadyAnswered = async (handoffId: number) => {
+  // A handoff is only closed by a stored reply, so the first reply exists.
+  const [reply] = await query<Pick<HandoffRow, 'id'>>(
+    'SELECT id FROM handoffs WHERE parent_id = ? ORDER BY id LIMIT 1',
+    handoffId
+  );
+  const replyId = Number(reply.id);
+  return fail(
+    'ALREADY_ANSWERED',
+    `Handoff ${handoffId} already has a reply, handoff ${replyId}, so this one was not saved. ` +
+      `A handoff takes one reply. Read handoff ${replyId} with list-handoffs. ` +
+      `To continue the work, reply to handoff ${replyId} or post a new handoff without replyTo.`,
+    { answered_by: replyId }
+  );
+};
 
 // Use Forge's execution context for the audit identity. The caller cannot
 // acquire rights by claiming to be "human" or choosing a recipient.
@@ -316,20 +334,23 @@ async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | '
   // the same gap. Instead, the INSERT does the check itself: the inner SELECT
   // finds the project's newest version (0 if none is set), and the row is only
   // written if that is still the version this work was based on.
-  // Recheck the pending question in the insert. A previous reply may already
-  // be stored even if the separate parent update has not finished. Only
-  // these constant SQL fragments vary between the two entry points.
-  const pendingQuestion = decision ? `
-         JOIN handoffs AS question ON question.id = ? AND question.issue_key = ?
-           AND question.status = 'blocked' AND question.to_ai = 'human'
-         LEFT JOIN handoffs AS answer ON answer.parent_id = question.id` : '';
+  // The same goes for a reply: it is only written if the handoff it answers
+  // has no reply yet. A previous reply may already be stored even if the
+  // separate update that closes the handoff has not finished. A human decision
+  // also requires that the handoff is still a waiting question. Only these
+  // constant SQL fragments vary between a new handoff, a reply and a decision.
+  const isReply = replyTo !== null;
+  const unanswered = isReply ? `
+         JOIN handoffs AS parent ON parent.id = ? AND parent.issue_key = ?${decision ? `
+           AND parent.status = 'blocked' AND parent.to_ai = 'human'` : ''}
+         LEFT JOIN handoffs AS answer ON answer.parent_id = parent.id` : '';
   const inserted = await sql
     .prepare<UpdateQueryResponse>(
       `INSERT INTO handoffs
          (project_key, issue_key, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, status, created_by)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-         FROM (SELECT COALESCE(MAX(version), 0) AS version FROM directions WHERE project_key = ?) AS latest${pendingQuestion}
-        WHERE latest.version = ?${decision ? ' AND answer.id IS NULL' : ''}`
+         FROM (SELECT COALESCE(MAX(version), 0) AS version FROM directions WHERE project_key = ?) AS latest${unanswered}
+        WHERE latest.version = ?${isReply ? ' AND answer.id IS NULL' : ''}`
     )
     .bindParams(
       issue.projectKey,
@@ -342,27 +363,29 @@ async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | '
       nextPrompt,
       status,
       accountId,
-      // Bind the parameters of the direction and optional decision checks.
+      // Bind the parameters of the direction check and the optional reply check.
       issue.projectKey,
-      ...(decision ? [replyTo, issueKey] : []),
+      ...(isReply ? [replyTo, issueKey] : []),
       directionVersion
     )
     .execute();
 
-  // Nothing was written, so no attachment is linked. The parent stays as it
-  // is, except in the one case explained below.
+  // Nothing was written, so no attachment is linked. The handoff being
+  // answered stays as it is, except in the one case explained below.
   if (Number(inserted.rows.affectedRows) === 0) {
     const current = await activeDirection(issue.projectKey);
-    if (decision && current.version === directionVersion) {
+    if (replyTo !== null && current.version === directionVersion) {
       // The direction is unchanged, so the insert wrote nothing because this
-      // question already has an answer. Normally the question is closed too.
-      // But storing the answer and closing the question are two statements,
-      // and an earlier save can have stopped between them. The question would
-      // then stay blocked forever, because every new answer ends up here.
-      // So finish that earlier save. The stored answer stays the only one,
-      // and this attempt is not saved.
-      if (replyTo !== null) await closeHandoff(replyTo, issueKey);
-      return fail('NOT_PENDING', 'An earlier answer to this question is already saved. This one was not saved.');
+      // handoff already has a reply. Normally the handoff is closed too. But
+      // storing a reply and closing the handoff are two statements, and an
+      // earlier save can have stopped between them. The handoff would then
+      // stay open forever, because every new reply ends up here. So finish
+      // that earlier save. The stored reply stays the only one, and this
+      // attempt is not saved.
+      await closeHandoff(replyTo, issueKey);
+      return decision
+        ? fail('NOT_PENDING', 'An earlier answer to this question is already saved. This one was not saved.')
+        : alreadyAnswered(replyTo);
     }
     return staleDirection(current, directionVersion);
   }
@@ -385,7 +408,7 @@ async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | '
   }
 
   // A reply closes the handoff it answers. If the save stops before this
-  // statement, a human answer is repaired on the next attempt (see NOT_PENDING).
+  // statement, the next attempt finishes it (see the refusal above).
   if (replyTo !== null) await closeHandoff(replyTo, issueKey);
 
   return {
