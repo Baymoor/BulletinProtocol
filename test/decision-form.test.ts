@@ -169,7 +169,6 @@ function makeProps(overrides: Partial<DecisionFormProps> = {}) {
   const nextStepChanges: string[] = [];
   let submitCalls = 0;
   let cancelCalls = 0;
-  let refreshCalls = 0;
 
   const props: DecisionFormProps = {
     handoff: makeBlockedHandoff(),
@@ -189,9 +188,6 @@ function makeProps(overrides: Partial<DecisionFormProps> = {}) {
     onCancel: () => {
       cancelCalls += 1;
     },
-    onRefresh: () => {
-      refreshCalls += 1;
-    },
     ...overrides,
   };
 
@@ -201,7 +197,6 @@ function makeProps(overrides: Partial<DecisionFormProps> = {}) {
     nextStepChanges,
     getSubmitCalls: () => submitCalls,
     getCancelCalls: () => cancelCalls,
-    getRefreshCalls: () => refreshCalls,
   };
 }
 
@@ -571,44 +566,4 @@ test('CG-12: a new direction disables sending but keeps the draft editable until
   assert.equal(findByTestId(tree, 'next-step-input')?.props?.value, state.props.nextStep);
   triggerFormSubmit(tree);
   assert.equal(state.getSubmitCalls(), 0);
-});
-
-// Added by Claude Fable 5.2 on 2026-12-19 for the CG-12 refresh notice.
-test('CG-12: an already answered question shows a refresh notice and can no longer be sent', () => {
-  const typed = { decision: 'Use links.', nextStep: 'Update the spec.' };
-  const state = makeProps({ ...typed, alreadyAnswered: true });
-  const tree = render(state.props);
-  assertOnlyApprovedUiKit(tree);
-
-  // Information, not an error: the earlier answer is safe.
-  const notice = findByTestId(tree, 'decision-already-answered');
-  assert.ok(notice, 'The notice should render when the question is already answered');
-  assert.equal(notice.type, 'SectionMessage');
-  assert.equal(notice.props?.appearance, 'information');
-  assert.match(collectText(notice), /earlier answer is already saved/);
-  assert.match(collectText(notice), /not saved/);
-  assert.equal(findByTestId(tree, 'decision-form-error'), undefined);
-
-  // The typed text stays on screen, but it cannot be sent again.
-  assert.equal(findByTestId(tree, 'decision-input')?.props?.value, typed.decision);
-  assert.equal(findByTestId(tree, 'next-step-input')?.props?.value, typed.nextStep);
-  assert.equal(findByTestId(tree, 'decision-submit-button')?.props?.isDisabled, true);
-  triggerFormSubmit(tree);
-  assert.equal(state.getSubmitCalls(), 0, 'An answered question must not be sent again');
-
-  // Refresh is a plain button. It neither submits the form nor cancels it.
-  const refresh = findByTestId(tree, 'decision-refresh-button');
-  assert.ok(refresh, 'The notice should offer a Refresh button');
-  assert.equal(refresh.props?.type, 'button');
-  assert.equal(collectText(refresh), 'Refresh');
-  (refresh.props?.onClick as () => void)();
-  assert.equal(state.getRefreshCalls(), 1);
-  assert.equal(state.getSubmitCalls(), 0);
-  assert.equal(state.getCancelCalls(), 0);
-
-  // Without the flag the form is unchanged: no notice, and sending is allowed.
-  const usual = render(makeProps(typed).props);
-  assert.equal(findByTestId(usual, 'decision-already-answered'), undefined);
-  assert.equal(findByTestId(usual, 'decision-refresh-button'), undefined);
-  assert.equal(findByTestId(usual, 'decision-submit-button')?.props?.isDisabled, false);
 });

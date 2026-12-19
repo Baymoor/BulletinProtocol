@@ -8,9 +8,6 @@
 // - Validation mirrors the Forge SQL schema in src/schema.ts (handoffs.summary VARCHAR(2000),
 //   handoffs.next_prompt VARCHAR(4000)) using trimmed character counts.
 // - Forge UI Kit rule: only components exported by @forge/react may be used here.
-//
-// Changed by Claude Fable 5.2 on 2026-12-19 for CG-12: the "already answered" notice with
-// its Refresh button. The parent decides when to show it (see submit in index.tsx).
 
 import {
   Box,
@@ -46,13 +43,9 @@ export interface DecisionFormProps {
   onNextStepChange: (value: string) => void;
   saving: boolean;
   needsReview?: boolean;
-  // True once the server has said that this question already has an answer.
-  alreadyAnswered?: boolean;
   error: string | null;
   onSubmit: () => void;
   onCancel: () => void;
-  // Leaves the form and loads the panel again.
-  onRefresh: () => void;
 }
 
 // Validation result returned by validateDecisionInput so both the form and tests
@@ -163,11 +156,9 @@ function DecisionForm({
   onNextStepChange,
   saving,
   needsReview = false,
-  alreadyAnswered = false,
   error,
   onSubmit,
   onCancel,
-  onRefresh,
 }: DecisionFormProps) {
   const validation = validateDecisionInput(decision, nextStep);
   const errorMessage = nonEmpty(error);
@@ -178,8 +169,7 @@ function DecisionForm({
     handoff.summary.trim().length > 0 ? handoff.summary : 'No summary provided.';
 
   // Guard both UI disable state and programmatic submissions against invalid or duplicate saves.
-  // An answered question accepts no second answer, so sending again could never succeed.
-  const canSubmit = !saving && !needsReview && !alreadyAnswered && validation.valid;
+  const canSubmit = !saving && !needsReview && validation.valid;
 
   const decisionFieldId = `decision-input-${handoff.id}`;
   const nextStepFieldId = `next-step-input-${handoff.id}`;
@@ -254,26 +244,6 @@ function DecisionForm({
                 )}
               </Stack>
             </Box>
-
-            {/* An earlier answer exists, so this one was refused. Nothing is lost, which is why
-                this is information and not an error. The typed text stays in the fields below,
-                and Refresh takes the developer back to the reloaded panel. */}
-            {alreadyAnswered && (
-              <SectionMessage
-                appearance="information"
-                title="An earlier answer is already saved"
-                testId="decision-already-answered"
-              >
-                <Text>
-                  This question was already answered, so this attempt was not saved. Nothing is
-                  stored twice.
-                </Text>
-                <Text>The question is now marked done. Refresh to see the updated list.</Text>
-                <Button type="button" onClick={onRefresh} testId="decision-refresh-button">
-                  Refresh
-                </Button>
-              </SectionMessage>
-            )}
 
             {/* Surface backend or stale-direction save errors without discarding typed draft text */}
             {errorMessage && (

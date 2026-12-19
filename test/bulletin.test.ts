@@ -73,16 +73,16 @@ let panelElement!: ReactElement;
 // The panel's bridge calls go to the real resolver, as the lead on CG-8. Each
 // call is remembered so a test can wait until the panel has finished.
 let bridgeCalls: Promise<unknown>[];
-// Set to true to lose one response on its way back: the server finishes its
-// work, but the panel only sees a failed call.
-let loseNextResponse: boolean;
+// Name a resolver here to lose its next response on the way back: the server
+// finishes its work, but the panel only sees a failed call.
+let loseResponseTo: string | undefined;
 function invoke(functionKey: string, payload?: unknown) {
   let call = handler({
     call: { functionKey, payload },
     context: { extension: { issue: { key: 'CG-8' }, project: { key: 'CG' } } },
   }, actor);
-  if (loseNextResponse) {
-    loseNextResponse = false;
+  if (functionKey === loseResponseTo) {
+    loseResponseTo = undefined;
     call = call.then(() => { throw new Error('Simulated lost response'); });
   }
   bridgeCalls.push(call);
@@ -107,7 +107,7 @@ beforeEach(() => {
   statements = 0;
   beforeStatement = () => {};
   bridgeCalls = [];
-  loseNextResponse = false;
+  loseResponseTo = undefined;
   canonicalKey = undefined;
   database = new DatabaseSync(':memory:');
   // Run the app's DDL with SQLite's primary key syntax and without MySQL's
@@ -636,7 +636,7 @@ async function openPanel() {
   };
 }
 
-test('CG-12: after an interrupted save the panel says an answer is already saved and refreshes to done', async () => {
+test('CG-12: after an interrupted save the panel reloads by itself and says an answer was already saved', async () => {
   const id = await askHuman();
   const ui = await openPanel();
   try {
@@ -655,51 +655,41 @@ test('CG-12: after an interrupted save the panel says an answer is already saved
     };
     await ui.send();
     assert.equal(ui.shown('decision-form-error').length, 1);
-    assert.equal(ui.shown('decision-already-answered').length, 0);
+    assert.equal(ui.shown('decision-input')[0].props.value, 'Use links.');
     const interrupted = storedHandoffs();
     assert.deepEqual(interrupted.map(row => [row.status, row.parent_id]), [['blocked', null], ['open', id]]);
+    // Meanwhile an agent asks a second question on the same issue.
+    const next = await askHuman();
 
-    // The lead sends again. Nothing new is stored. Instead of a second error
-    // the form says that an earlier answer is already saved and offers Refresh.
+    // The lead sends again. Nothing new is stored. The form closes and the
+    // panel loads again by itself, with a notice instead of a second error.
     await ui.send();
+    assert.equal(ui.shown('decision-form-' + id).length, 0);
     const [notice] = ui.shown('decision-already-answered');
-    assert.ok(notice, 'The form should say that an earlier answer is already saved');
+    assert.ok(notice, 'The panel should say that an earlier answer is already saved');
     assert.equal(notice.props.appearance, 'information');
     assert.match(notice.props.title, /earlier answer is already saved/);
+    assert.match(textOf(notice), new RegExp('#' + id + ' already had an answer'));
     assert.match(textOf(notice), /not saved/);
-    assert.equal(ui.shown('decision-form-error').length, 0);
-    assert.equal(ui.shown('decision-input')[0].props.value, 'Use links.');
-    assert.equal(ui.shown('next-step-input')[0].props.value, 'Update the spec.');
-    assert.equal(ui.shown('decision-submit-button')[0].props.isDisabled, true);
-    const finished = storedHandoffs();
-    assert.deepEqual(finished, [{ ...interrupted[0], status: 'done' }, interrupted[1]]);
 
-    // Sending yet again from this form no longer reaches the server.
-    const sqlCount = statements;
-    await ui.send();
-    assert.equal(statements, sqlCount);
-
-    // Refresh closes the form and loads the panel again. The question shows as
-    // done, the stored answer is listed once and nothing asks for an answer.
-    await ui.click('decision-refresh-button');
-    assert.equal(ui.shown('decision-form-' + id).length, 0);
-    const answerId = Number(interrupted[1].id);
-    assert.deepEqual(ui.cards(), [answerId, id]);
+    // The reloaded list shows the first question as done and its stored answer
+    // once. Only the second question still asks for an answer.
+    const [question, answer, waiting, ...extra] = storedHandoffs();
+    assert.deepEqual([question, answer], [{ ...interrupted[0], status: 'done' }, interrupted[1]]);
+    assert.deepEqual([waiting.id, waiting.status, extra.length], [next, 'blocked', 0]);
+    const answerId = Number(answer.id);
+    assert.deepEqual(ui.cards(), [next, answerId, id]);
     assert.deepEqual(ui.labels(id), ['done', 'v0']);
     assert.match(textOf(ui.shown('handoff-card-' + answerId)[0]), /Use links\./);
     assert.equal(ui.shown('answer-' + id).length, 0);
-    assert.equal(ui.shown('blocked-decisions-banner').length, 0);
-    assert.deepEqual(storedHandoffs(), finished);
 
-    // The notice does not linger. A later question is answered as usual.
-    const next = await askHuman();
-    await ui.click('direction-refresh-button');
+    // The second question is answered as usual. Afterwards the notice is gone.
     await ui.click('answer-' + next);
-    assert.equal(ui.shown('decision-already-answered').length, 0);
     await ui.type('decision-input', 'Keep the links.');
     await ui.type('next-step-input', 'Carry on.');
     await ui.send();
     assert.equal(ui.shown('decision-form-' + next).length, 0);
+    assert.equal(ui.shown('decision-already-answered').length, 0);
     assert.deepEqual(ui.labels(next), ['done', 'v0']);
     assert.equal(storedHandoffs().length, 4);
   } finally {
@@ -707,7 +697,7 @@ test('CG-12: after an interrupted save the panel says an answer is already saved
   }
 });
 
-test('CG-12: a save whose response was lost is explained the same way on the next attempt', async () => {
+test('CG-12: a lost response is explained the same way, and the notice survives a failed reload', async () => {
   const id = await askHuman();
   const ui = await openPanel();
   try {
@@ -717,27 +707,33 @@ test('CG-12: a save whose response was lost is explained the same way on the nex
 
     // The server stores the answer and closes the question, but its response
     // never reaches the panel. The form cannot tell, and says so.
-    loseNextResponse = true;
+    loseResponseTo = 'answerDecision';
     await ui.send();
     assert.match(textOf(ui.shown('decision-form-error')[0]), /Could not confirm the save/);
     assert.equal(ui.shown('decision-already-answered').length, 0);
     const saved = storedHandoffs();
     assert.deepEqual(saved.map(row => [row.status, row.parent_id]), [['done', null], ['open', id]]);
 
-    // The lead sends again and gets the same notice. Nothing is stored twice,
-    // and Refresh shows the question as done.
+    // The lead sends again, and this time the reload that follows fails too.
+    // The panel offers Try again. After it the explanation is still there.
+    loseResponseTo = 'getPanelData';
     await ui.send();
+    assert.equal(ui.shown('decision-form-' + id).length, 0);
+    await ui.clickButton(/Try again/);
     assert.equal(ui.shown('decision-already-answered').length, 1);
-    assert.equal(ui.shown('decision-form-error').length, 0);
-    await ui.click('decision-refresh-button');
     assert.deepEqual(ui.labels(id), ['done', 'v0']);
     assert.deepEqual(storedHandoffs(), saved);
+
+    // The notice is about the last save only. The next refresh clears it.
+    await ui.click('direction-refresh-button');
+    assert.equal(ui.shown('decision-already-answered').length, 0);
+    assert.deepEqual(ui.labels(id), ['done', 'v0']);
   } finally {
     await ui.close();
   }
 });
 
-test('CG-12: another failure or a pivot during an answer keeps its own message and shows no refresh notice', async () => {
+test('CG-12: another failure or a pivot during an answer keeps its own message and its form', async () => {
   const id = await askHuman();
   const ui = await openPanel();
   try {
