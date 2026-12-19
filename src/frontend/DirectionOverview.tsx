@@ -136,13 +136,18 @@ function DirectionField({ label, value }: { label: string; value: string }) {
 }
 
 // Renders a single handoff card in the issue timeline.
-function HandoffCard({ handoff, onAnswer }: {
+function HandoffCard({ handoff, hasResult, onAnswer }: {
   handoff: OverviewHandoff;
+  hasResult: boolean;
   onAnswer?: DirectionOverviewProps['onAnswer'];
 }) {
   const needsHumanDecision = isHumanDecisionRequest(handoff);
   const historicalGoal = handoff.prePivot ? nonEmpty(handoff.directionGoal) : null;
   const createdAt = nonEmpty(handoff.createdAt);
+  // An open reply is a message for the sender. Distinguish it from a new
+  // assignment while keeping completed and blocked states visible.
+  const isOpenReply = handoff.status === 'open' && handoff.replyTo != null;
+  const awaitingReview = handoff.status === 'open' && handoff.replyTo == null && hasResult;
 
   // Pick a card surface that reflects priority: blocked first, then pre-pivot history, then current.
   const cardStyle =
@@ -158,9 +163,12 @@ function HandoffCard({ handoff, onAnswer }: {
         {/* Card header: status, sender/recipient route, direction version state, and timestamp */}
         <Inline spread="space-between" alignBlock="center" shouldWrap space="space.100">
           <Inline space="space.100" alignBlock="center" shouldWrap>
-            <Lozenge appearance={STATUS_APPEARANCE[handoff.status] ?? 'default'}>
-              {handoff.status}
-            </Lozenge>
+            {!isOpenReply && (
+              <Lozenge appearance={STATUS_APPEARANCE[handoff.status] ?? 'default'}>
+                {awaitingReview ? 'Awaiting review' : handoff.status}
+              </Lozenge>
+            )}
+            {handoff.replyTo != null && <Lozenge appearance="default">Reply to #{handoff.replyTo}</Lozenge>}
             <Text weight="bold">
               #{handoff.id} {formatParty(handoff.fromAi)} to {formatParty(handoff.toAi)}
             </Text>
@@ -311,6 +319,13 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
 function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer, onAnswer }: DirectionOverviewProps) {
   const blockedHandoffs = handoffs.filter((handoff) => handoff.status === 'blocked');
   const prePivotCount = handoffs.filter((handoff) => handoff.prePivot).length;
+  // An ordinary result follows its original in time and appears above it
+  // in this newest-first view. A blocked request still needs help. It must
+  // never turn an earlier card into a completed result awaiting review.
+  const withResults = new Set<number>();
+  for (const item of handoffs) {
+    if (item.replyTo != null && item.status !== 'blocked') withResults.add(item.replyTo);
+  }
 
   return (
     <Stack space="space.250" testId="direction-overview">
@@ -364,7 +379,12 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer
         ) : (
           <Stack space="space.100">
             {handoffs.map((handoff) => (
-              <HandoffCard key={handoff.id} handoff={handoff} onAnswer={refreshing ? undefined : onAnswer} />
+              <HandoffCard
+                key={handoff.id}
+                handoff={handoff}
+                hasResult={withResults.has(handoff.id)}
+                onAnswer={refreshing ? undefined : onAnswer}
+              />
             ))}
           </Stack>
         )}

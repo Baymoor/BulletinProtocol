@@ -638,6 +638,75 @@ async function openPanel() {
   };
 }
 
+// Read the panel's view of an open request with a result independently of
+// the particular post-handoff version that wrote those rows. This also lets
+// us reproduce the same state on both sides of the Q11 write-path change.
+test('CG-8/11: the panel connects a result to its request and only flags an open request for review', async () => {
+  const request = await postHandoff(handoff, actor);
+  assert.ok(request.ok);
+  const original = request.handoff_id;
+  const child = database.prepare(
+    `INSERT INTO handoffs (project_key, issue_key, direction_version, parent_id, from_ai, to_ai,
+                           summary, next_prompt, status, created_by)
+     VALUES ('CG', 'CG-8', 0, ?, 'gemini', 'claude', 'Checked the diagram.', 'Review my result.', 'open', 'bob')`
+  ).run(original).lastInsertRowid;
+  const ui = await openPanel();
+  try {
+    assert.ok(ui.labels(original).includes('Awaiting review'));
+    assert.deepEqual(ui.labels(Number(child)), ['Reply to #' + original, 'v0']);
+    assert.equal(ui.shown('answer-' + original).length, 0);
+    database.prepare("UPDATE handoffs SET status = 'done' WHERE id = ?").run(original);
+    await ui.clickButton(/^Refresh$/);
+    assert.deepEqual(ui.labels(original), ['done', 'v0']);
+    assert.ok(ui.labels(Number(child)).includes('Reply to #' + original));
+  } finally { await ui.close(); }
+});
+
+test('CG-8/11: a result still names the original even when it is outside the 20 visible cards', async () => {
+  const request = await postHandoff(handoff, actor);
+  assert.ok(request.ok);
+  for (let i = 0; i < 19; i++) {
+    const sent = await postHandoff({ ...handoff, summary: 'Other work ' + i }, actor);
+    assert.ok(sent.ok);
+  }
+  const result = await postHandoff({
+    ...handoff, fromAi: 'gemini', toAi: 'claude', replyTo: request.handoff_id, summary: 'Diagram reviewed.',
+  }, colleague);
+  assert.ok(result.ok);
+  const ui = await openPanel();
+  try {
+    assert.equal(ui.cards().length, 20);
+    assert.ok(!ui.cards().includes(request.handoff_id));
+    assert.ok(ui.labels(result.handoff_id).includes('Reply to #' + request.handoff_id));
+  } finally { await ui.close(); }
+});
+
+test('CG-8/11: a malformed cross-issue parent never appears on a card', async () => {
+  const hidden = await postHandoff({ ...handoff, issueKey: 'CG-9' }, actor);
+  const visible = await postHandoff(handoff, actor);
+  assert.ok(hidden.ok && visible.ok);
+  database.prepare('UPDATE handoffs SET parent_id = ? WHERE id = ?').run(hidden.handoff_id, visible.handoff_id);
+  deniedIssue = 'CG-9';
+  const view = await panel() as import('../src/contracts').PanelData;
+  assert.ok(view.ready);
+  assert.equal(view.handoffs.length, 1);
+  assert.equal(view.handoffs[0].id, visible.handoff_id);
+  assert.equal(view.handoffs[0].replyTo, null);
+});
+
+test('CG-11/12: a decision is visibly tied to its question without asking the lead to review it again', async () => {
+  const question = await postHandoff({ ...handoff, status: 'blocked', toAi: 'human' }, colleague);
+  assert.ok(question.ok);
+  const answer = await submitDecision(question.handoff_id) as import('../src/contracts').DecisionResult;
+  assert.ok(answer.ok);
+  const ui = await openPanel();
+  try {
+    assert.ok(ui.labels(answer.handoff_id).includes('Reply to #' + question.handoff_id));
+    assert.deepEqual(ui.labels(question.handoff_id), ['done', 'v0']);
+    assert.equal(ui.shown('answer-' + question.handoff_id).length, 0);
+  } finally { await ui.close(); }
+});
+
 test('CG-13: an inline link reaches the second reader and the issue panel exactly, including its fragment', async () => {
   const url = 'https://example.org/review/file%20A.ts?view=code#L19-L24';
   const sent = await postHandoff({ ...handoff, summary: 'Check ' + url + '.' }, actor);

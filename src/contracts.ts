@@ -13,6 +13,9 @@ export interface Direction {
 
 export interface PanelHandoff {
   id: number;
+  // An older panel payload may omit this. The resolver checks the linked
+  // request belongs to the same Jira issue before exposing its number.
+  replyTo?: number | null;
   fromAi: string;
   toAi: string;
   status: HandoffStatus;

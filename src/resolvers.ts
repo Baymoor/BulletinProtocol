@@ -26,11 +26,17 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
     // messages cannot push it out of view. Other blocked requests are not
     // lifted. Inside each group the newest row still comes first, with the
     // higher ID breaking a tie. Once answered, a question sorts normally.
+    // Read the parent's ID from the matching row. Even a damaged link to
+    // another issue must never disclose its ID. The primary key also makes
+    // this join safe for the 20-row limit, with one result per card.
     const result = await sql
-      .prepare<Omit<HandoffRow, 'parent_id'> & { direction_goal: string | null }>(
-        `SELECT h.id, h.from_ai, h.to_ai, h.status, h.summary, h.next_prompt,
+      .prepare<HandoffRow & { direction_goal: string | null }>(
+        `SELECT h.id, p.id AS parent_id, h.from_ai, h.to_ai, h.status, h.summary, h.next_prompt,
                 h.direction_version, h.created_at, d.goal AS direction_goal
            FROM handoffs h
+           LEFT JOIN handoffs p
+             ON p.id = h.parent_id AND p.issue_key = h.issue_key AND p.project_key = h.project_key
+            AND p.id <> h.id
            LEFT JOIN directions d
              ON d.project_key = h.project_key AND d.version = h.direction_version
           WHERE h.issue_key = ? AND h.project_key = ?
@@ -55,6 +61,7 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
       direction,
       handoffs: result.rows.map((row) => ({
         id: Number(row.id),
+        replyTo: row.parent_id == null ? null : Number(row.parent_id),
         fromAi: row.from_ai,
         toAi: row.to_ai,
         status: row.status,
