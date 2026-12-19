@@ -73,6 +73,11 @@ const query = async <Row>(statement: string, ...params: (number | string | null)
   return result.rows as Row[];
 };
 
+// Mark a handoff as answered. Running this again changes nothing, so it is
+// safe to repeat after a save that stopped halfway.
+const closeHandoff = (id: number, issueKey: string) =>
+  query(`UPDATE handoffs SET status = 'done' WHERE id = ? AND issue_key = ?`, id, issueKey);
+
 // Use Forge's execution context for the audit identity. The caller cannot
 // acquire rights by claiming to be "human" or choosing a recipient.
 const tool = <Result>(name: string, handler: (input: Input, accountId: string) => Promise<Result>) =>
@@ -344,10 +349,19 @@ async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | '
     )
     .execute();
 
-  // Do not link attachments or close the parent on either conflict.
+  // Nothing was written, so no attachment is linked. The parent stays as it
+  // is, except in the one case explained below.
   if (Number(inserted.rows.affectedRows) === 0) {
     const current = await activeDirection(issue.projectKey);
     if (decision && current.version === directionVersion) {
+      // The direction is unchanged, so the insert wrote nothing because this
+      // question already has an answer. Normally the question is closed too.
+      // But storing the answer and closing the question are two statements,
+      // and an earlier save can have stopped between them. The question would
+      // then stay blocked forever, because every new answer ends up here.
+      // So finish that earlier save. The stored answer stays the only one,
+      // and this attempt is not saved.
+      if (replyTo !== null) await closeHandoff(replyTo, issueKey);
       return fail('NOT_PENDING', 'Another answer was saved. Refresh the issue to review it.');
     }
     return staleDirection(current, directionVersion);
@@ -370,9 +384,9 @@ async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | '
     );
   }
 
-  if (replyTo !== null) {
-    await query(`UPDATE handoffs SET status = 'done' WHERE id = ? AND issue_key = ?`, replyTo, issueKey);
-  }
+  // A reply closes the handoff it answers. If the save stops before this
+  // statement, a human answer is repaired on the next attempt (see NOT_PENDING).
+  if (replyTo !== null) await closeHandoff(replyTo, issueKey);
 
   return {
     ok: true as const,

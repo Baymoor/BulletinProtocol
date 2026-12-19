@@ -506,6 +506,47 @@ test('CG-12/10: reject a stale decision, accept a reviewed answer once and read 
   assert.equal(answer.direction_version, 1);
 });
 
+test('CG-12: an answer stored without closing its question is finished by the next attempt', async () => {
+  const id = await askHuman();
+  // Saving an answer takes two statements: store the answer, then close the
+  // question. Stop the first save between them, as an outage or timeout could.
+  beforeStatement = (sql) => {
+    if (!/^\s*UPDATE handoffs SET status/i.test(sql)) return;
+    beforeStatement = () => {};
+    throw new Error('Simulated interruption');
+  };
+  assert.equal((await submitDecision(id)).error, 'INTERNAL_ERROR');
+  const interrupted = storedHandoffs();
+  assert.deepEqual(interrupted.map(row => [row.status, row.parent_id]), [['blocked', null], ['open', id]]);
+
+  // Someone who is not the lead cannot finish the save for the lead.
+  assert.equal((await submitDecision(id, {}, colleague)).error, 'ACCESS_DENIED');
+  assert.deepEqual(storedHandoffs(), interrupted);
+
+  // Regression: every later attempt used to be refused while the question
+  // stayed blocked. The lead tries again, this time with other words. The
+  // question is closed and the answer stored first stays the only one.
+  const retry = await submitDecision(id, { decision: 'Use uploads.', nextStep: 'Skip the spec.' });
+  assert.equal(retry.error, 'NOT_PENDING');
+  const finished = storedHandoffs();
+  assert.deepEqual(finished, [{ ...interrupted[0], status: 'done' }, interrupted[1]]);
+  assert.equal(finished[1].summary, 'Use links.');
+
+  // Jira stops asking, no agent sees a waiting question, and the agent that
+  // asked finds the answer exactly once.
+  assert.equal((await panelRows()).canAnswer, false);
+  const waiting = await listHandoffs({ ...issue, status: 'blocked', toAi: 'human' }, colleague);
+  assert.ok(waiting.ok);
+  assert.equal(waiting.handoffs.length, 0);
+  const inbox = await listHandoffs({ ...issue, toAi: handoff.fromAi }, colleague);
+  assert.ok(inbox.ok);
+  assert.deepEqual(inbox.handoffs.map(row => [row.reply_to, row.summary]), [[id, 'Use links.']]);
+
+  // One more attempt finds nothing left to do.
+  assert.equal((await submitDecision(id)).error, 'NOT_PENDING');
+  assert.deepEqual(storedHandoffs(), finished);
+});
+
 const submitDirection = (values: Record<string, unknown> = {}, user = actor, project = 'CG') =>
   handler({
     call: {
