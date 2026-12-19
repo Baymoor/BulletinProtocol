@@ -362,7 +362,7 @@ async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | '
       // So finish that earlier save. The stored answer stays the only one,
       // and this attempt is not saved.
       if (replyTo !== null) await closeHandoff(replyTo, issueKey);
-      return fail('NOT_PENDING', 'Another answer was saved. Refresh the issue to review it.');
+      return fail('NOT_PENDING', 'An earlier answer to this question is already saved. This one was not saved.');
     }
     return staleDirection(current, directionVersion);
   }

@@ -24,6 +24,8 @@ const App = () => {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [newDirection, setNewDirection] = useState<Direction | null>(null);
+  // True once the server has refused an answer because the question already has one.
+  const [alreadyAnswered, setAlreadyAnswered] = useState(false);
   // A second click can arrive before the first state update is rendered.
   const submitting = useRef(false);
   const refresh = () => setAttempt(current => current + 1);
@@ -46,6 +48,7 @@ const App = () => {
     setDraft(null);
     setError(null);
     setNewDirection(null);
+    setAlreadyAnswered(false);
     setData(null);
     refresh();
   };
@@ -67,6 +70,12 @@ const App = () => {
       } else if (result.error === 'STALE_DIRECTION' && result.direction) {
         // Preserve the draft. Only the developer can adopt the new version.
         setNewDirection(result.direction);
+      } else if (result.error === 'NOT_PENDING') {
+        // The question already has an answer: from an earlier save that stopped
+        // halfway, from a lost response or from another tab. The server stored
+        // nothing new and the question is closed. That is not a failure, so keep
+        // the text on screen and let the form offer a refresh instead of an error.
+        setAlreadyAnswered(true);
       } else {
         setError(result.message);
       }
@@ -126,9 +135,11 @@ const App = () => {
           onNextStepChange={nextStep => setDraft({ ...draft, nextStep })}
           saving={saving}
           needsReview={Boolean(newDirection)}
+          alreadyAnswered={alreadyAnswered}
           error={error}
           onSubmit={submit}
           onCancel={closeDraft}
+          onRefresh={closeDraft}
         />
       </Stack>
     );
