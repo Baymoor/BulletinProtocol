@@ -8,9 +8,10 @@ A Jira app for developers working with several AI agents. The project lead publi
 
 Use a test project and an issue both callers can open. Each client needs access to the same Bulletin installation. Replace `DEMO` and `DEMO-1` with your own keys. The first step writes one record.
 
-1. Ask the sender to read the current direction for `DEMO` and post a handoff on `DEMO-1` to `gemini` with a fresh test word and a request to repeat that word.
+1. Ask the sender to read the current direction for `DEMO` and post a handoff on `DEMO-1` to `gemini` with a fresh test word and a request to repeat that word. Give each new write a unique `submissionId`. Keep that ID if you retry the same write.
 2. In a separate client, ask Gemini to read the open handoffs for `DEMO-1` and repeat the requested word in chat. Keep the sender's conversation separate.
 3. Open **Bulletin Protocol** on the issue and select **Refresh**. Compare the ID, text, recipient and direction version with the agent's result. A response in chat leaves the handoff open.
+4. To record the result, ask Gemini to use `submit-result` with the original handoff ID. Refresh and check for **Awaiting review**. Ask the sender to run `review-handoff` with the outcome `accept` after verifying the result.
 
 A direction applies to the whole project. For a pivot test, use a project set aside for testing. A new direction becomes visible on the next read. An agent working under the old goal can still be running when the change happens. Bulletin checks the version on submission.
 
@@ -19,7 +20,8 @@ A direction applies to the whole project. For a pivot test, use a project set as
 | Question | Start here |
 | --- | --- |
 | How do the agents share context? | [MCP inputs, results and failure cases](docs/architecture/contract.md) |
-| What does Forge SQL persist? | [Three-table relationship diagram](docs/architecture/forge-sql.svg) and [schema](src/schema.ts) |
+| What does Forge SQL persist? | [Original schema and exchange tables](docs/architecture/contract.md) and [migrations](src/exchange-schema.ts) |
+| When does a request stop? | [Result and review rules](src/lifecycle.ts) and [reply storage](src/reply-store.ts) |
 | Who can steer the project? | [Project tab](docs/specs/CG-11.md), [issue panel](src/resolvers.ts) and [versioned saves](src/direction.ts) |
 | What happens after a pivot? | [Stale handoff checks](docs/specs/CG-10.md) |
 | How does the lead answer an agent? | [Decision requests](docs/specs/CG-12.md) |

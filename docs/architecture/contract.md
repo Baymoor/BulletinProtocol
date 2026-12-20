@@ -1,6 +1,6 @@
 # Bulletin Protocol · Data and MCP interface
 
-The [manifest](../../manifest.yml) registers four tools. [tools.ts](../../src/tools.ts) handles their inputs and results. The [Jira project page](../../src/project.ts) and [issue panel](../../src/resolvers.ts) are separate UI Kit entry points. Both share the [direction rules](../../src/direction.ts). Only a Jira project lead can publish a direction.
+The [manifest](../../manifest.yml) registers six tools. [tools.ts](../../src/tools.ts) handles their inputs and results. The [Jira project page](../../src/project.ts) and [issue panel](../../src/resolvers.ts) are separate UI Kit entry points. Both share the [direction rules](../../src/direction.ts). Only a Jira project lead can publish a direction.
 
 ## Start with the issue · original schema through v003
 
@@ -13,36 +13,38 @@ Trace one row in the middle table. If it says `DEMO-1` and version 2, match its 
 - The unique attachment pair is `(handoff_id, attachment_id)`. The same Jira file may be referenced in different handoffs. The artifact records metadata. Jira hosts the file.
 - A project viewer can read direction history on the project page without an issue. The page has no method to list issues or count handoffs. An issue-level read checks that issue with Jira as the current caller.
 
-## Exchange storage · local candidate v004–v011
+## Exchange storage · local candidate v004–v014
 
-The [additional migrations](../../src/exchange-schema.ts) preserve the original tables and add two more. Only the original four tools below are registered. The local `postRequest` handler tests the next request format. The separate result and review actions still need wiring before the switch.
+The [additional migrations](../../src/exchange-schema.ts) preserve the original tables and add two more. A new request, the assigned agent's result and the sender's review have separate write actions. The original `parent_id` link remains readable for older exchanges and Jira answers.
 
 | Table | Added columns | Purpose |
 | --- | --- | --- |
 | `handoffs` | `published`, `submission_id`, `fingerprint`, `follow_up_of` | Keep a partial request private, recognize retries and link to the previous attempt. |
-| `handoff_replies` | `id`, `handoff_id`, `kind`, `issue_key`, `direction_version`, `from_ai`, `created_by`, `created_at`, `summary`, `outcome`, `submission_id`, `fingerprint`, `published` | Each request can have one result and one review. Both have their own author and timestamp. |
+| `handoff_replies` | `id`, `handoff_id`, `kind`, `issue_key`, `direction_version`, `from_ai`, `created_by`, `created_at`, `summary`, `outcome`, `submission_id`, `fingerprint`, `published`, `still_needed`, `next_agent`, `alert_lead` | Each request can have one result and one review. Both have their own author and timestamp. |
 | `handoff_references` | `id`, `handoff_id`, `reply_id`, `ordinal_no`, `url` | Each link belongs to exactly one request or reply. The writer selects its source and preserves ordering. |
 
 For example, request 42 and result 42 can coexist. A link from the request has `handoff_id = 42` and an empty `reply_id`. A link from the result has `reply_id = 42` and an empty `handoff_id`. The [shared reader](../../src/exchange-read.ts) selects only published records on the Jira issue the caller can access. It prioritizes results awaiting review before limiting the page. The panel places pending human questions first.
 
 In the candidate handler, send a stable `submissionId`, omit `replyTo` and supply optional `referenceUrls` as one HTTPS URL per line. A lost response can be retried with the identical payload. A changed payload under the same ID returns `SUBMISSION_CONFLICT`. A `SAVE_PENDING` response means delivery is unconfirmed. The [writer](../../src/handoff-store.ts) checks the active version again when publishing linked requests. A pivot leaves stale drafts hidden.
 
-The [local tests](../../test/bulletin.test.ts) exercise upgrades with existing rows, simultaneous retries, interrupted writes and delayed reviews. They seed result and review records directly. Test the actual migrations and new client actions in a development installation before release.
+The [local tests](../../test/bulletin.test.ts) exercise upgrades with existing rows, simultaneous retries, interrupted writes and delayed reviews. They include both seeded records and full exchanges through the handlers, SQLite and a simulated issue panel. Test the actual migrations and new client actions in a development installation before release.
 
 ## Tool reference
 
-All four actions require a signed-in caller. The server takes the account from Forge. Sender and recipient labels are supplied by the client. A recipient filter helps an agent find relevant work. Anyone with the appropriate Jira issue access can read the handoff.
+All six actions require a signed-in caller. The server takes the account from Forge. Sender and recipient labels are supplied by the client. A recipient filter routes pending reviews back to the sender. Anyone with the appropriate Jira issue access can read the handoff.
 
 | Tool | Required input | Optional input | Successful result |
 | --- | --- | --- | --- |
 | `get-direction` | `projectKey` | None | `project_key`, `direction` and `hint` |
-| `post-handoff` | `issueKey`, `fromAi`, `toAi`, `summary`, `nextPrompt`, `directionVersion` | `status`, `replyTo`, `attachmentIds` | `handoff_id`, `issue_key`, `from_ai`, `to_ai`, `status`, `direction_version`, `closed_handoff_id` when applicable and `attachments_linked` |
+| `post-handoff` | `issueKey`, `fromAi`, `toAi`, `summary`, `nextPrompt`, `directionVersion`, `submissionId` | `status`, `referenceUrls`, `attachmentIds` | `handoff_id`, `issue_key`, `from_ai`, `to_ai`, `status`, `direction_version`, `references_linked`, `attachments_linked` |
+| `submit-result` | `issueKey`, `handoffId`, `fromAi`, `summary`, `directionVersion`, `submissionId` | `referenceUrls` | `reply_id`, `handoff_id`, `closed` is false |
+| `review-handoff` | `issueKey`, `handoffId`, `fromAi`, `summary`, `directionVersion`, `submissionId`, `outcome` | `referenceUrls`, `stillNeeded`, `availableAgents` | `reply_id`, `closed`, `alert_lead`, `unresolved`, `next_handoff_id`, `assigned_to` |
 | `list-handoffs` | `issueKey` | `toAi`, `status`, `limit` | `issue_key`, `active_direction_version`, `handoffs` with pending reviews first, then newest first |
 | `list-attachments` | `issueKey` | None | `issue_key`, `attachments` with metadata and linked handoff IDs, plus a note |
 
 Results have an `ok` boolean. Read `direction.version` before starting work and use that value on submission. A direction also carries `goal`, `constraints`, `agent_instructions`, `pivot_reason` and `since`. The issue list includes the message, its original direction version, reply relationship, pre-pivot flag, timestamp and attachment metadata.
 
-**Limits.** Agent labels are `claude`, `gemini`, `chatgpt` and `human`. The summary accepts 2,000 characters and the next step 4,000. Both are required after trimming. Pass attachment IDs as comma-separated digits. New handoffs default to open and can be blocked. Lists default to open, accept blocked, done or all, and return 10 entries by default. The server bounds the limit to 1–25.
+**Limits.** Agent labels are `claude`, `gemini` and `chatgpt`. Send an open request to an agent or a blocked question to `human`. The Jira panel supplies the human answer. The summary accepts 2,000 characters and the next step 4,000. Both are required after trimming. Pass attachment IDs as comma-separated digits. Lists default to open, accept blocked, done or all, and return 10 entries by default. The server bounds the limit to 1–25.
 
 ## An example exchange
 
@@ -51,6 +53,7 @@ The sender calls `get-direction` with `{"projectKey":"DEMO"}`. Suppose the resul
 ```json
 {
   "issueKey": "DEMO-1",
+  "submissionId": "demo-1-request-01",
   "fromAi": "claude",
   "toAi": "gemini",
   "summary": "The project now uses links. The draft still mentions an upload.",
@@ -61,6 +64,10 @@ The sender calls `get-direction` with `{"projectKey":"DEMO"}`. Suppose the resul
 
 The next agent calls `list-handoffs` with `{"issueKey":"DEMO-1","toAi":"gemini","status":"open"}`. It can compare `direction_version` with `active_direction_version`. Reading the message leaves it open. A chat acknowledgement alone writes nothing to Bulletin.
 
+The assigned agent submits one result. The original sender reviews it using the same account and agent label that created the request. Each action needs its own submission ID. An `accept` review closes the request. A `follow_up` review requires `stillNeeded`. List available agents in `availableAgents` as comma-separated names. If nobody eligible is listed, the next request waits for reassignment. Availability is self-reported.
+
+The original sender may review its own fourth attempt. This gives no independent verification. If the fourth attempt fails, the review closes the attempt, records the missing work and sets `unresolved` and `alert_lead`. No fifth request is created. The issue panel prioritizes unresolved work. Use `status: all` for MCP history, including closed attempts.
+
 ## Failures worth testing
 
 | Error | What the caller should do |
@@ -69,6 +76,10 @@ The next agent calls `list-handoffs` with `{"issueKey":"DEMO-1","toAi":"gemini",
 | `ACCESS_DENIED` | Check Jira access and client authorisation. An agent label cannot grant access. |
 | `UNKNOWN_HANDOFF` or `UNKNOWN_ATTACHMENT` | List records on this issue and check the identifier. |
 | `HUMAN_DECISION_REQUIRED` | Leave the blocked question for the project lead in Jira. |
+| `ALREADY_ANSWERED` or `HANDOFF_CLOSED` | Read the existing result and final review on the original issue. |
+| `NOT_PENDING` or `REPLY_TO_REPLY` | Check the original request ID and whether a result is available to review. |
+| `SAVE_PENDING` | Retry the exact submission with the original ID. The server can finish an interrupted save. |
+| `SUBMISSION_CONFLICT` | Inspect the prior submission. Use a fresh ID for an intentional new action. |
 | `INVALID_INPUT` | Correct the field identified in the response. |
 | `NOT_READY` or `INTERNAL_ERROR` | Recheck the issue before repeating a write. The initial insert and later attachment or status updates can fail separately. |
 

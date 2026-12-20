@@ -19,10 +19,14 @@ interface IssueRow extends Message {
   direction_goal: string | null;
   result_id: number | null;
   review_id: number | null;
+  awaiting_review: number;
+  unresolved: number;
+  alert_lead: number | null;
 }
 
 interface Reply extends Message {
   outcome: 'accept' | 'follow_up' | 'close' | null;
+  still_needed: string | null;
 }
 
 interface LinkRow {
@@ -64,7 +68,19 @@ export async function readExchanges(
 ) {
   const where = ['h.issue_key = ?', 'h.project_key = ?', 'h.published = 1'];
   const params = [issueKey, projectKey];
-  const waiting = "h.status = 'open' AND r.id IS NOT NULL AND v.id IS NULL";
+  // The review is the durable decision. An interrupted update of the
+  // handoff's cached status must not reopen an already reviewed request.
+  const status = "CASE WHEN v.id IS NOT NULL THEN 'done' ELSE h.status END";
+  const stopped = "v.outcome = 'follow_up' AND v.next_agent IS NULL AND v.alert_lead = 1";
+  // An older installation can have a reply in handoffs while its original
+  // request is still open. Check the entire issue, even when that child
+  // is outside this page. Never count a project lead's decision as a result.
+  const waiting = `h.status = 'open' AND h.parent_id IS NULL AND v.id IS NULL
+    AND (r.id IS NOT NULL OR EXISTS (
+      SELECT 1 FROM handoffs legacy WHERE legacy.parent_id = h.id
+        AND legacy.published = 1 AND legacy.issue_key = h.issue_key
+        AND legacy.project_key = h.project_key AND legacy.from_ai <> 'human'
+        AND legacy.status <> 'blocked'))`;
   if (options.toAi) {
     // A result is routed back to the original sender for review. The stored
     // request still identifies its original recipient for audit purposes.
@@ -72,14 +88,18 @@ export async function readExchanges(
     params.push(options.toAi);
   }
   if (options.status && options.status !== 'all') {
-    where.push('h.status = ?');
+    where.push(`(${status}) = ?`);
     params.push(options.status);
   }
-  const questionsFirst = options.panel ? "WHEN h.status = 'blocked' AND h.to_ai = 'human' THEN 0" : '';
+  const questionsFirst = options.panel
+    ? "CASE WHEN h.status = 'blocked' AND h.to_ai = 'human' OR h.to_ai = 'unassigned' THEN 0 ELSE 1 END, "
+    : '';
   const page = await sql.prepare<IssueRow>(
     `SELECT h.id, p.id AS parent_id, f.id AS follow_up_of, h.from_ai, h.to_ai,
-            h.status, h.summary, h.next_prompt, h.direction_version, h.created_at,
-            d.goal AS direction_goal, r.id AS result_id, v.id AS review_id
+            ${status} AS status, h.summary, h.next_prompt, h.direction_version, h.created_at,
+            CASE WHEN ${stopped} THEN 1 ELSE 0 END AS unresolved, v.alert_lead,
+            d.goal AS direction_goal, r.id AS result_id, v.id AS review_id,
+            CASE WHEN ${waiting} THEN 1 ELSE 0 END AS awaiting_review
        FROM handoffs h
        LEFT JOIN handoffs p ON p.id = h.parent_id AND p.issue_key = h.issue_key
          AND p.project_key = h.project_key AND p.published = 1 AND p.id <> h.id
@@ -91,7 +111,7 @@ export async function readExchanges(
        LEFT JOIN handoff_replies v ON v.handoff_id = h.id AND v.issue_key = h.issue_key
          AND v.kind = 'review' AND v.published = 1
       WHERE ${where.join(' AND ')}
-      ORDER BY CASE ${questionsFirst} WHEN ${waiting} THEN 1 ELSE 2 END,
+      ORDER BY ${options.panel ? 'unresolved DESC, ' : ''}${questionsFirst}awaiting_review DESC,
                h.created_at DESC, h.id DESC
       LIMIT ?`
   ).bindParams(...params, options.limit).execute();
@@ -103,7 +123,7 @@ export async function readExchanges(
   const [links, replyLinks, replies] = await Promise.all([
     linksFor('handoff_id', ids), linksFor('reply_id', replyIds),
     replyIds.length ? sql.prepare<Reply>(
-      `SELECT id, direction_version, from_ai, summary, outcome, created_at
+      `SELECT id, direction_version, from_ai, summary, outcome, still_needed, created_at
          FROM handoff_replies WHERE issue_key = ? AND published = 1 AND id IN (${slots(replyIds)})`
     ).bindParams(issueKey, ...replyIds).execute() : { rows: [] },
   ]);
@@ -111,6 +131,7 @@ export async function readExchanges(
     id: Number(row.id), direction_version: Number(row.direction_version),
     from_ai: row.from_ai, summary: row.summary, created_at: row.created_at,
     reference_urls: replyLinks.get(Number(row.id)) ?? [], outcome: row.outcome ?? undefined,
+    still_needed: row.still_needed ?? undefined,
   }]));
   if (messages.size !== replyIds.length) throw new Error('Missing published reply');
   return page.rows.map(row => ({
@@ -120,6 +141,9 @@ export async function readExchanges(
     reference_urls: links.get(Number(row.id)) ?? [],
     result: messages.get(Number(row.result_id)),
     review: messages.get(Number(row.review_id)),
-    awaiting_review: row.status === 'open' && row.result_id != null && row.review_id == null,
+    awaiting_review: Number(row.awaiting_review) === 1,
+    unresolved: Number(row.unresolved) === 1,
+    alert_lead: Number(row.alert_lead) === 1 || row.to_ai === 'unassigned',
+    awaiting_reassignment: row.to_ai === 'unassigned' && row.status === 'open',
   }));
 }

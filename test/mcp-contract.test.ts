@@ -22,8 +22,14 @@ const expected = [
   { key: 'get-direction', handler: 'getDirection', required: ['projectKey'], optional: [] },
   { key: 'list-handoffs', handler: 'listHandoffs', required: ['issueKey'], optional: ['toAi', 'status', 'limit'] },
   { key: 'post-handoff', handler: 'postHandoff',
-    required: ['issueKey', 'fromAi', 'toAi', 'summary', 'nextPrompt', 'directionVersion'],
-    optional: ['status', 'replyTo', 'attachmentIds'] },
+    required: ['issueKey', 'fromAi', 'toAi', 'summary', 'nextPrompt', 'directionVersion', 'submissionId'],
+    optional: ['status', 'referenceUrls', 'attachmentIds'] },
+  { key: 'submit-result', handler: 'submitResult',
+    required: ['issueKey', 'handoffId', 'fromAi', 'summary', 'directionVersion', 'submissionId'],
+    optional: ['referenceUrls'] },
+  { key: 'review-handoff', handler: 'reviewHandoff',
+    required: ['issueKey', 'handoffId', 'fromAi', 'summary', 'directionVersion', 'submissionId', 'outcome'],
+    optional: ['referenceUrls', 'stillNeeded', 'availableAgents'] },
   { key: 'list-attachments', handler: 'listAttachments', required: ['issueKey'], optional: [] },
 ];
 
@@ -39,7 +45,8 @@ for (const tool of expected) {
     const action = matches[0];
     const endpoint = endpoints.find(entry => entry.key === action.function);
     assert.equal(endpoint?.handler, 'tools.' + tool.handler);
-    assert.equal(action.actionVerb, tool.key === 'post-handoff' ? 'CREATE' : 'GET');
+    assert.equal(action.actionVerb, tool.required.includes('submissionId') ? 'CREATE' : 'GET');
+    assert.ok(Object.keys(action.inputs).length <= 10);
     const inputs = [...tool.required, ...tool.optional];
     assert.deepEqual(Object.keys(action.inputs).sort(), inputs.sort());
     const row = spec.split(/\r?\n/).find(line => line.startsWith('| `' + tool.key + '` |'));
@@ -48,7 +55,7 @@ for (const tool of expected) {
       const field = action.inputs[name];
       const required = tool.required.includes(name);
       assert.equal(field.required, required, name);
-      assert.equal(field.type, ['directionVersion', 'replyTo', 'limit'].includes(name) ? 'integer' : 'string', name);
+      assert.equal(field.type, ['directionVersion', 'handoffId', 'limit'].includes(name) ? 'integer' : 'string', name);
       assert.ok(row.split('|')[required ? 2 : 3].includes('`' + name + '`'), name + ' missing in contract');
     }
   });

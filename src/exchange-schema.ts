@@ -48,4 +48,12 @@ export const EXCHANGE_MIGRATIONS = [
       UNIQUE KEY uq_reply_link (reply_id, ordinal_no)
     )
   `],
+  // Persist the reviewer's decision before creating a follow-up. If a
+  // network call stops midway the same review can finish exactly once.
+  ['v012_review_remaining_work',
+    'ALTER TABLE handoff_replies ADD COLUMN IF NOT EXISTS still_needed VARCHAR(4000) NULL'],
+  ['v013_review_next_agent',
+    'ALTER TABLE handoff_replies ADD COLUMN IF NOT EXISTS next_agent VARCHAR(16) NULL'],
+  ['v014_review_alert',
+    'ALTER TABLE handoff_replies ADD COLUMN IF NOT EXISTS alert_lead INT NOT NULL DEFAULT 0'],
 ] as const;

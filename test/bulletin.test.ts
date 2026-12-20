@@ -98,9 +98,23 @@ mock.module('@forge/bridge', { exports: { makeInvoke: () => invoke } });
 
 require('../src/schema');
 const { storeReferences }: typeof import('../src/handoff-store') = require('../src/handoff-store');
-const { getDirection, listHandoffs, postHandoff, postRequest, listAttachments }: typeof import('../src/tools') = require('../src/tools');
+const { getDirection, listHandoffs, postHandoff: postRequest, submitResult, reviewHandoff, listAttachments }: typeof import('../src/tools') = require('../src/tools');
 const { handler }: typeof import('../src/resolvers') = require('../src/resolvers');
 require('../src/frontend/index');
+
+// A client assigns one new ID per intentional submission. Retry tests below
+// supply a fixed ID to the raw handler to simulate a lost acknowledgement.
+let sequence = 0;
+const postHandoff: typeof postRequest = (payload, context) =>
+  postRequest({ submissionId: 'test-' + ++sequence, ...payload }, context);
+const resultFor = (handoffId: number) => ({
+  ...issue, handoffId, directionVersion: 0, summary: 'Reviewed the diagram.', fromAi: 'gemini',
+  submissionId: 'result-' + handoffId,
+});
+const reviewFor = (handoffId: number) => ({
+  ...issue, handoffId, directionVersion: 0, summary: 'Accepted.', fromAi: 'claude',
+  outcome: 'accept', submissionId: 'review-' + handoffId,
+});
 
 beforeEach(() => {
   jiraStatus = 200;
@@ -149,15 +163,12 @@ const request = {
 const candidatePanel = async () => {
   const data = await panel() as import('../src/contracts').PanelData;
   assert.ok(data.ready);
-  return data.handoffs as Array<import('../src/contracts').PanelHandoff & {
-    awaitingReview: boolean; referenceUrls: string[]; followUpOf: number | null;
-    result?: { id: number; referenceUrls: string[] }; review?: { outcome: string };
-  }>;
+  return data.handoffs;
 };
 
-test('Upgrade: run the eight additive migrations over populated v003 tables without hiding older history', async () => {
+test('Upgrade: run the additive migrations over populated v003 tables without hiding older history', async () => {
   assert.deepEqual(migrations.map(step => step.name.slice(0, 4)),
-    Array.from({ length: 11 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
+    Array.from({ length: 14 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
   database.close();
   database = new DatabaseSync(':memory:');
   applyMigrations(0, 3);
@@ -346,7 +357,7 @@ test('CG-8: recipient filters narrow results, and issue histories stay separate'
     assert.ok(result.ok);
     assert.deepEqual(result.handoffs, []);
   }
-  const reply = await postHandoff({ ...handoff, issueKey: 'CG-9', replyTo: 1 }, actor);
+  const reply = await submitResult({ ...resultFor(1), issueKey: 'CG-9' }, actor);
   assert.ok(!reply.ok);
   assert.equal(reply.error, 'UNKNOWN_HANDOFF');
 });
@@ -392,9 +403,9 @@ test('CG-10: reject a stale reply without closing the parent, then accept the co
   assert.ok(parent.ok);
   database.prepare('INSERT INTO directions (project_key, version, goal, created_by) VALUES (?, ?, ?, ?)')
     .run('CG', 1, 'Review links only', 'alice');
-  const reply = { ...handoff, replyTo: parent.handoff_id, fromAi: 'gemini', toAi: 'claude' };
+  const reply = resultFor(parent.handoff_id);
   for (const directionVersion of [0, 2]) {
-    const rejected = await postHandoff({ ...reply, directionVersion }, colleague);
+    const rejected = await submitResult({ ...reply, directionVersion }, colleague);
     assert.ok(!rejected.ok);
     assert.equal(rejected.error, 'STALE_DIRECTION');
     assert.equal(rejected.direction?.version, 1);
@@ -404,7 +415,9 @@ test('CG-10: reject a stale reply without closing the parent, then accept the co
   assert.equal(messages.handoffs.length, 1);
   assert.equal(messages.handoffs[0].status, 'open');
   assert.equal(messages.handoffs[0].pre_pivot, true);
-  assert.ok((await postHandoff({ ...reply, directionVersion: 1 }, colleague)).ok);
+  assert.ok((await submitResult({ ...reply, directionVersion: 1 }, colleague)).ok);
+  assert.equal(storedHandoffs()[0].status, 'open');
+  assert.ok((await reviewHandoff({ ...reviewFor(parent.handoff_id), directionVersion: 1 }, actor)).ok);
   const done = await listHandoffs({ ...issue, status: 'done' }, actor);
   assert.ok(done.ok);
   assert.equal(done.handoffs[0].id, parent.handoff_id);
@@ -445,20 +458,18 @@ test('CG-8: invalid version inputs cannot turn into a valid v0', async () => {
 
 // Each pivot completes before the old reply arrives. The tests after this one
 // cover a direction that changes while a reply is being saved.
-test('CG-10/N3: ten ordered pivots each reject the outdated reply, then a fresh reply closes only its parent', async () => {
+test('CG-10/N3: ten ordered pivots each reject the outdated reply, then a fresh result awaits review', async () => {
   setDirection(1);
   const parent = await postHandoff({ ...handoff, directionVersion: 1 }, actor);
   assert.ok(parent.ok);
   const other = await postHandoff({ ...handoff, directionVersion: 1, summary: 'A separate open handoff.' }, actor);
   assert.ok(other.ok);
   const before = storedHandoffs();
-  const reply = {
-    ...handoff, replyTo: parent.handoff_id, fromAi: 'gemini', toAi: 'claude', summary: 'Reviewed the diagram.',
-  };
+  const reply = resultFor(parent.handoff_id);
 
   for (let version = 2; version <= 11; version++) {
     setDirection(version);
-    const rejected = await postHandoff({ ...reply, directionVersion: version - 1 }, colleague);
+    const rejected = await submitResult({ ...reply, directionVersion: version - 1 }, colleague);
     assert.ok(!rejected.ok);
     assert.equal(rejected.error, 'STALE_DIRECTION');
     assert.equal(rejected.direction?.version, version);
@@ -468,15 +479,17 @@ test('CG-10/N3: ten ordered pivots each reject the outdated reply, then a fresh 
     assert.deepEqual(storedHandoffs(), before);
   }
 
-  const accepted = await postHandoff({ ...reply, directionVersion: 11 }, colleague);
+  const accepted = await submitResult({ ...reply, directionVersion: 11 }, colleague);
   assert.ok(accepted.ok);
-  const [closed, untouched, saved, ...extra] = storedHandoffs();
-  assert.deepEqual(closed, { ...before[0], status: 'done' });
-  assert.deepEqual(untouched, before[1]);
-  assert.equal(saved.id, accepted.handoff_id);
-  assert.equal(saved.parent_id, parent.handoff_id);
-  assert.equal(saved.direction_version, 11);
-  assert.deepEqual(extra, []);
+  assert.deepEqual(storedHandoffs(), before);
+  const saved = database.prepare('SELECT * FROM handoff_replies').all();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].id, accepted.reply_id);
+  assert.equal(saved[0].handoff_id, parent.handoff_id);
+  assert.equal(saved[0].direction_version, 11);
+  const review = await reviewHandoff({ ...reviewFor(parent.handoff_id), directionVersion: 11 }, actor);
+  assert.ok(review.ok);
+  assert.deepEqual(storedHandoffs(), [{ ...before[0], status: 'done' }, before[1]]);
 });
 
 // The first version check passes, then the new direction is saved right before
@@ -487,16 +500,14 @@ for (const used of [0, 1]) {
     const parent = await postHandoff({ ...handoff, directionVersion: used }, actor);
     assert.ok(parent.ok);
     const before = storedHandoffs();
-    const reply = {
-      ...handoff, replyTo: parent.handoff_id, fromAi: 'gemini', toAi: 'claude', attachmentIds: '18',
-    };
+    const reply = { ...resultFor(parent.handoff_id), referenceUrls: 'https://example.org/ref' };
 
     beforeStatement = (sql) => {
-      if (!/^\s*INSERT INTO handoffs/i.test(sql)) return;
+      if (!/^\s*INSERT INTO handoff_replies/i.test(sql)) return;
       beforeStatement = () => {}; // change the direction once only
       setDirection(used + 1);
     };
-    const rejected = await postHandoff({ ...reply, directionVersion: used }, colleague);
+    const rejected = await submitResult({ ...reply, directionVersion: used }, colleague);
     assert.ok(!rejected.ok);
     assert.equal(rejected.error, 'STALE_DIRECTION');
     assert.equal(rejected.direction?.version, used + 1);
@@ -506,9 +517,10 @@ for (const used of [0, 1]) {
     assert.ok(files.ok);
     assert.deepEqual(files.attachments[0].handoff_ids, []);
 
-    const accepted = await postHandoff({ ...reply, directionVersion: used + 1 }, colleague);
+    const accepted = await submitResult({ ...reply, directionVersion: used + 1 }, colleague);
     assert.ok(accepted.ok);
-    assert.equal(storedHandoffs()[0].status, 'done');
+    assert.equal(storedHandoffs()[0].status, 'open');
+    assert.equal(database.prepare('SELECT count(*) AS n FROM handoff_references').get()?.n, 1);
   });
 }
 
@@ -525,37 +537,32 @@ test('CG-8/N1: both directions of a handoff agree across MCP and the Jira panel 
 
   setDirection(2);
   const reply = {
-    ...issue, fromAi: request.to_ai, toAi: request.from_ai, replyTo: request.id,
-    summary: 'Updated the diagram.', nextPrompt: 'Confirm the revised flow.',
+    ...resultFor(request.id), fromAi: request.to_ai, summary: 'Updated the diagram.',
   };
-  const stale = await postHandoff({ ...reply, directionVersion: request.direction_version }, colleague);
+  const stale = await submitResult({ ...reply, directionVersion: request.direction_version }, colleague);
   assert.ok(!stale.ok && stale.error === 'STALE_DIRECTION' && stale.direction);
   assert.equal(stale.direction.version, 2);
-  const sent = await postHandoff({ ...reply, directionVersion: stale.direction.version }, colleague);
+  const sent = await submitResult({ ...reply, directionVersion: stale.direction.version }, colleague);
   assert.ok(sent.ok);
   const returned = await listHandoffs({ ...issue, toAi: handoff.fromAi }, actor);
   assert.ok(returned.ok);
   assert.equal(returned.handoffs.length, 1);
   const [response] = returned.handoffs;
-  assert.equal(response.reply_to, request.id);
-  assert.equal(response.summary, reply.summary);
-  assert.equal(response.next_prompt, reply.nextPrompt);
-
+  assert.equal(response.id, request.id);
+  assert.equal(response.result?.summary, reply.summary);
+  assert.ok(response.awaiting_review);
   const view = await panel() as import('../src/contracts').PanelData;
   assert.ok(view.ready);
   assert.equal(view.direction.version, 2);
-  assert.equal(view.handoffs.length, 2);
-  const [current, historical] = view.handoffs;
-  assert.equal(current.id, sent.handoff_id);
-  assert.equal(current.id, response.id);
-  assert.equal(current.summary, response.summary);
-  assert.equal(current.nextPrompt, response.next_prompt);
-  assert.equal(current.directionVersion, response.direction_version);
-  assert.equal(current.prePivot, false);
+  assert.equal(view.handoffs.length, 1);
+  const [historical] = view.handoffs;
+  assert.equal(historical.result?.id, sent.reply_id);
+  assert.equal(historical.result?.summary, response.result?.summary);
+  assert.equal(historical.result?.directionVersion, 2);
   assert.equal(historical.id, request.id);
   assert.equal(historical.directionGoal, 'Goal 1');
   assert.equal(historical.prePivot, true);
-  assert.equal(historical.status, 'done');
+  assert.equal(historical.status, 'open');
 });
 
 test('N2: losing access to one issue hides its history and attachment metadata while the project stays visible', async () => {
@@ -569,7 +576,7 @@ test('N2: losing access to one issue hides its history and attachment metadata w
   for (const result of [
     await listHandoffs(issue, colleague),
     await listAttachments(issue, colleague),
-    await postHandoff({ ...handoff, replyTo: saved.handoff_id }, colleague),
+    await submitResult(resultFor(saved.handoff_id), colleague),
   ]) {
     assert.ok(!result.ok && result.error === 'ACCESS_DENIED');
     assert.deepEqual(Object.keys(result).sort(), ['error', 'message', 'ok']);
@@ -630,9 +637,11 @@ test('CG-12: a waiting human question stays first in the 20-row panel until it i
   const ordinary: number[] = [];
   for (let i = 0; i < 20; i++) {
     const sent = await postHandoff({
-      ...handoff, summary: 'Message ' + i, ...(i === 0 || i === 10 ? { status: 'blocked' } : {}),
+      ...handoff, summary: 'Message ' + i,
     }, actor);
     assert.ok(sent.ok);
+    // Older versions accepted blocked messages addressed to agents.
+    if (i === 0 || i === 10) database.prepare("UPDATE handoffs SET status = 'blocked' WHERE id = ?").run(sent.handoff_id);
     ordinary.push(sent.handoff_id);
   }
   const newestFirst = [...ordinary].reverse();
@@ -670,7 +679,9 @@ test('CG-12: an MCP sender label cannot resolve a question addressed to the deve
   const id = await askHuman();
   const before = storedHandoffs();
   const forged = await postHandoff({ ...handoff, fromAi: 'human', replyTo: id, viaPanel: true }, actor);
-  assert.ok(!forged.ok && forged.error === 'HUMAN_DECISION_REQUIRED');
+  assert.ok(!forged.ok && forged.error === 'INVALID_INPUT');
+  const disguised = await submitResult({ ...resultFor(id), viaPanel: true }, actor);
+  assert.ok(!disguised.ok && disguised.error === 'HUMAN_DECISION_REQUIRED');
   assert.deepEqual(storedHandoffs(), before);
 });
 
@@ -694,7 +705,9 @@ test('CG-12/N2: only the current lead with issue access may answer, even with a 
 
 test('CG-12: server rejects invalid edits and non-question targets without changing history', async () => {
   const id = await askHuman();
-  const ordinary = await postHandoff({ ...handoff, status: 'blocked' }, actor);
+  const invalid = await postHandoff({ ...handoff, status: 'blocked' }, actor);
+  assert.ok(!invalid.ok && invalid.error === 'INVALID_INPUT');
+  const ordinary = await postHandoff(handoff, actor);
   assert.ok(ordinary.ok);
   const before = storedHandoffs();
   for (const extra of [
@@ -776,6 +789,231 @@ test('CG-12: an answer stored without closing its question is finished by the ne
   assert.deepEqual(storedHandoffs(), finished);
 });
 
+// The remaining tests drive the actual action handlers, database statements,
+// Jira resolver and issue panel. No rows are seeded for these exchanges.
+const askAgain = (id: number) => ({
+  ...reviewFor(id), outcome: 'follow_up', summary: 'The link still needs checking.',
+  stillNeeded: 'Get an accessible source.', availableAgents: 'gemini,chatgpt,claude',
+});
+
+async function reachFourthAttempt() {
+  const request = await postHandoff(handoff, actor);
+  assert.ok(request.ok);
+  let id = request.handoff_id;
+  const assignments = ['gemini', 'gemini', 'chatgpt', 'claude'];
+  for (let i = 0; i < 3; i++) {
+    const result = await submitResult({ ...resultFor(id), fromAi: assignments[i] }, colleague);
+    assert.ok(result.ok && !result.closed);
+    const review = await reviewHandoff(askAgain(id), actor);
+    assert.ok(review.ok && review.closed && review.next_handoff_id);
+    assert.equal(review.alert_lead, i === 1);
+    assert.equal(review.assigned_to, assignments[i + 1]);
+    assert.deepEqual(await reviewHandoff(askAgain(id), actor), review);
+    const [next] = await candidatePanel();
+    assert.equal(next.followUpOf, id);
+    assert.equal(next.nextPrompt, askAgain(id).stillNeeded);
+    id = review.next_handoff_id;
+  }
+  assert.equal(storedHandoffs().length, 4);
+  return id;
+}
+
+test('Attempt four: a separate sender review can accept its own result, with matching account and label', async () => {
+  const id = await reachFourthAttempt();
+  const response = { ...resultFor(id), fromAi: 'claude', referenceUrls: 'https://example.org/result#L7' };
+  const sent = await submitResult(response, actor);
+  assert.ok(sent.ok && !sent.closed);
+  const [pending] = await candidatePanel();
+  assert.ok(pending.awaitingReview);
+  assert.equal(pending.status, 'open');
+  assert.deepEqual(pending.result?.referenceUrls, [response.referenceUrls]);
+  for (const denied of [
+    await reviewHandoff(reviewFor(id), colleague),
+    await reviewHandoff({ ...reviewFor(id), fromAi: 'gemini' }, actor),
+    await reviewHandoff({ ...reviewFor(id), via: 'jira', projectLeadId: 'alice', outcome: 'close' }, actor),
+  ]) assert.ok(!denied.ok);
+  const review = { ...reviewFor(id), referenceUrls: 'https://example.org/review#verified' };
+  const accepted = await reviewHandoff(review, actor);
+  assert.ok(accepted.ok && accepted.closed && !accepted.unresolved && !accepted.alert_lead);
+  assert.equal(accepted.next_handoff_id, null);
+  assert.deepEqual(await reviewHandoff(review, actor), accepted);
+  assert.deepEqual(await submitResult(response, actor), sent);
+  const [card] = await candidatePanel();
+  assert.equal(card.review?.outcome, 'accept');
+  assert.deepEqual(card.review?.referenceUrls, [review.referenceUrls]);
+  assert.equal(card.status, 'done');
+  const ui = await openPanel();
+  try {
+    assert.ok(ui.labels(id).includes('Accepted'));
+    assert.equal(ui.shown('handoff-' + id + '-result-' + sent.reply_id).length, 1);
+    assert.equal(ui.shown('handoff-' + id + '-review-' + accepted.reply_id).length, 1);
+  } finally { await ui.close(); }
+});
+
+test('Attempt four: failure stays visibly unresolved in Jira after 26 posts and never creates a fifth attempt', async () => {
+  const id = await reachFourthAttempt();
+  assert.ok((await submitResult({ ...resultFor(id), fromAi: 'claude' }, actor)).ok);
+  const stopped = await reviewHandoff(askAgain(id), actor);
+  assert.ok(stopped.ok && stopped.closed && stopped.unresolved && stopped.alert_lead);
+  assert.equal(stopped.next_handoff_id, null);
+  assert.deepEqual(await reviewHandoff(askAgain(id), actor), stopped);
+  const late = await reviewHandoff({ ...reviewFor(id), submissionId: 'late' }, actor);
+  assert.ok(!late.ok && late.error === 'HANDOFF_CLOSED');
+  assert.equal(storedHandoffs().length, 4);
+  const all = await listHandoffs({ ...issue, status: 'done' }, actor);
+  assert.ok(all.ok && all.handoffs[0].unresolved);
+  assert.equal(all.handoffs[0].review?.still_needed, askAgain(id).stillNeeded);
+  for (let i = 0; i < 26; i++) assert.ok((await postHandoff(handoff, actor)).ok);
+  const ui = await openPanel();
+  try {
+    assert.equal(ui.cards()[0], id);
+    assert.ok(ui.labels(id).includes('Unresolved'));
+    assert.ok(ui.labels(id).includes('Needs decision'));
+    assert.ok(!ui.labels(id).includes('Accepted'));
+    assert.match(textOf(ui.shown('handoff-attention-' + id)[0]), /four attempts/);
+    assert.match(textOf(ui.shown('handoff-' + id + '-review-' + stopped.reply_id)[0]), /Get an accessible source/);
+  } finally { await ui.close(); }
+});
+
+test('Reviews: no eligible agent pauses one task while unrelated work stays available', async () => {
+  const request = await postHandoff(handoff, actor);
+  assert.ok(request.ok);
+  assert.ok((await submitResult(resultFor(request.handoff_id), colleague)).ok);
+  const review = await reviewHandoff({ ...askAgain(request.handoff_id), availableAgents: '' }, actor);
+  assert.ok(review.ok && review.alert_lead && review.next_handoff_id);
+  const paused = (await candidatePanel()).find(card => card.id === review.next_handoff_id);
+  assert.ok(paused?.awaitingReassignment && paused.alertLead);
+  const steal = await submitResult(resultFor(review.next_handoff_id), colleague);
+  assert.ok(!steal.ok && steal.error === 'ACCESS_DENIED');
+  const independent = await postHandoff(handoff, actor);
+  assert.ok(independent.ok);
+  const inbox = await listHandoffs({ ...issue, toAi: 'gemini' }, colleague);
+  assert.ok(inbox.ok);
+  assert.deepEqual(inbox.handoffs.map(message => message.id), [independent.handoff_id]);
+});
+
+test('Reviews: an interrupted close stays closed for readers and an identical retry repairs the status', async () => {
+  const first = await postHandoff(handoff, actor);
+  assert.ok(first.ok);
+  const id = first.handoff_id;
+  assert.ok((await submitResult(resultFor(id), colleague)).ok);
+  beforeStatement = text => {
+    if (!text.trimStart().startsWith('UPDATE handoffs SET status')) return;
+    beforeStatement = () => {};
+    throw new Error('Simulate lost close');
+  };
+  const pending = await reviewHandoff(reviewFor(id), actor);
+  assert.ok(!pending.ok && pending.error === 'SAVE_PENDING');
+  assert.equal(storedHandoffs()[0].status, 'open');
+  const open = await listHandoffs(issue, colleague);
+  assert.ok(open.ok && open.handoffs.length === 0);
+  const [closed] = await candidatePanel();
+  assert.equal(closed.status, 'done');
+  assert.equal(closed.awaitingReview, false);
+  const late = await reviewHandoff({ ...askAgain(id), submissionId: 'another' }, actor);
+  assert.ok(!late.ok && late.error === 'HANDOFF_CLOSED');
+  setDirection(1);
+  const repaired = await reviewHandoff(reviewFor(id), actor);
+  assert.ok(repaired.ok && repaired.reply_id === closed.review?.id);
+  assert.equal(storedHandoffs()[0].status, 'done');
+  assert.equal(storedHandoffs().length, 1);
+});
+
+test('Reviews: a lost follow-up save is repaired once using the already recorded decision', async () => {
+  const request = await postHandoff(handoff, actor);
+  assert.ok(request.ok);
+  const id = request.handoff_id;
+  assert.ok((await submitResult(resultFor(id), colleague)).ok);
+  beforeStatement = text => {
+    if (!text.trimStart().startsWith('INSERT INTO handoffs')) return;
+    beforeStatement = () => {};
+    throw new Error('Simulate unavailable child insert');
+  };
+  const pending = await reviewHandoff(askAgain(id), actor);
+  assert.ok(!pending.ok && pending.error === 'SAVE_PENDING');
+  assert.equal(storedHandoffs().length, 1);
+  const repaired = await reviewHandoff(askAgain(id), actor);
+  assert.ok(repaired.ok && repaired.next_handoff_id);
+  assert.deepEqual(await reviewHandoff(askAgain(id), actor), repaired);
+  assert.equal(storedHandoffs().length, 2);
+});
+
+test('Replies: no missing IDs, cross-action reuse, hidden work or changed retries', async () => {
+  const first = await postRequest(request, actor);
+  assert.ok(first.ok);
+  const id = first.handoff_id;
+  const missing = await submitResult({ ...resultFor(id), submissionId: undefined }, actor);
+  assert.ok(!missing.ok && missing.error === 'INVALID_INPUT');
+  const collision = await submitResult({ ...resultFor(id), submissionId: request.submissionId }, actor);
+  assert.ok(!collision.ok && collision.error === 'SUBMISSION_CONFLICT');
+  const response = await submitResult(resultFor(id), actor);
+  assert.ok(response.ok);
+  const changed = await submitResult({ ...resultFor(id), summary: 'Completely different' }, actor);
+  assert.ok(!changed.ok && changed.error === 'SUBMISSION_CONFLICT');
+  const reused = await postRequest({ ...request, submissionId: resultFor(id).submissionId }, actor);
+  assert.ok(!reused.ok && reused.error === 'SUBMISSION_CONFLICT');
+  const clash = await reviewHandoff({ ...reviewFor(id), submissionId: resultFor(id).submissionId }, actor);
+  assert.ok(!clash.ok && clash.error === 'SUBMISSION_CONFLICT');
+  deniedIssue = issue.issueKey;
+  const before = statements;
+  const denied = await submitResult(resultFor(id), actor);
+  assert.ok(!denied.ok && denied.error === 'ACCESS_DENIED');
+  assert.equal(statements, before);
+});
+
+test('Replies: identical races converge, competing reviews can only close once', async () => {
+  const first = await postHandoff(handoff, actor);
+  assert.ok(first.ok);
+  const id = first.handoff_id;
+  const results = await Promise.all([submitResult(resultFor(id), actor), submitResult(resultFor(id), actor)]);
+  assert.ok(results[0].ok);
+  assert.deepEqual(results[0], results[1]);
+  const reviews = await Promise.all([reviewHandoff(reviewFor(id), actor),
+    reviewHandoff({ ...askAgain(id), submissionId: 'second' }, actor)]);
+  assert.equal(reviews.filter(row => row.ok).length, 1);
+  assert.equal(database.prepare("SELECT count(*) AS n FROM handoff_replies WHERE kind='review'").get()?.n, 1);
+  assert.ok(storedHandoffs().length <= 2);
+});
+
+test('Replies: an interrupted reference stays hidden and the identical retry publishes it once', async () => {
+  const first = await postHandoff(handoff, actor);
+  assert.ok(first.ok);
+  const payload = { ...resultFor(first.handoff_id), referenceUrls: 'https://example.org/retry#proof' };
+  beforeStatement = text => {
+    if (!text.trimStart().startsWith('INSERT INTO handoff_references')) return;
+    beforeStatement = () => {};
+    throw new Error('Simulated link interruption');
+  };
+  const pending = await submitResult(payload, actor);
+  assert.ok(!pending.ok && pending.error === 'SAVE_PENDING');
+  assert.equal((await candidatePanel())[0].result, undefined);
+  const sent = await submitResult(payload, actor);
+  assert.ok(sent.ok);
+  assert.deepEqual((await candidatePanel())[0].result?.referenceUrls, [payload.referenceUrls]);
+  assert.deepEqual(await submitResult(payload, actor), sent);
+});
+
+test('Replies: a pivot during publication leaves no stale result visible and allows a corrected submission', async () => {
+  const first = await postHandoff(handoff, actor);
+  assert.ok(first.ok);
+  const payload = { ...resultFor(first.handoff_id), referenceUrls: 'https://example.org/old' };
+  beforeStatement = text => {
+    if (!text.trimStart().startsWith('UPDATE handoff_replies SET published')) return;
+    beforeStatement = () => {};
+    setDirection(1);
+  };
+  const stale = await submitResult(payload, actor);
+  assert.ok(!stale.ok && stale.error === 'STALE_DIRECTION' && stale.direction?.version === 1);
+  assert.equal((await candidatePanel())[0].result, undefined);
+  const next = { ...payload, directionVersion: 1, submissionId: 'new', referenceUrls: 'https://example.org/new' };
+  const revised = await submitResult(next, actor);
+  assert.ok(revised.ok);
+  const [card] = await candidatePanel();
+  assert.equal(card.result?.directionVersion, 1);
+  assert.deepEqual(card.result?.referenceUrls, [next.referenceUrls]);
+  assert.equal(database.prepare('SELECT count(*) AS n FROM handoff_references').get()?.n, 1);
+});
+
 // ---------- The Jira panel on top of the resolver ----------
 // Added by Claude Fable 5.2 on 2026-12-19. The next three tests click through
 // the real panel (src/frontend/index.tsx). Only the Forge packages are
@@ -855,15 +1093,17 @@ test('CG-8/11: a result still names the original even when it is outside the 20 
     const sent = await postHandoff({ ...handoff, summary: 'Other work ' + i }, actor);
     assert.ok(sent.ok);
   }
-  const result = await postHandoff({
-    ...handoff, fromAi: 'gemini', toAi: 'claude', replyTo: request.handoff_id, summary: 'Diagram reviewed.',
-  }, colleague);
-  assert.ok(result.ok);
+  // This is a v003 record. New results stay on the original card.
+  database.prepare("UPDATE handoffs SET status = 'done' WHERE id = ?").run(request.handoff_id);
+  const result = database.prepare(
+    "INSERT INTO handoffs(project_key, issue_key, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, created_by) " +
+    "VALUES ('CG','CG-8',0,?,'gemini','claude','Diagram reviewed.','Confirm.','bob')"
+  ).run(request.handoff_id);
   const ui = await openPanel();
   try {
     assert.equal(ui.cards().length, 20);
     assert.ok(!ui.cards().includes(request.handoff_id));
-    assert.ok(ui.labels(result.handoff_id).includes('Reply to #' + request.handoff_id));
+    assert.ok(ui.labels(Number(result.lastInsertRowid)).includes('Reply to #' + request.handoff_id));
   } finally { await ui.close(); }
 });
 
@@ -1208,8 +1448,8 @@ test('CG-9/10/11: two tabs and an agent share one direction, then recover from a
   assert.ok(!conflict.ok && conflict.error === 'STALE_DIRECTION');
   assert.deepEqual(conflict.direction, changed.direction);
 
-  const reply = { ...handoff, fromAi: 'gemini', toAi: 'claude', replyTo: original.handoff_id };
-  const stale = await postHandoff({ ...reply, directionVersion: read.direction.version }, colleague);
+  const reply = resultFor(original.handoff_id);
+  const stale = await submitResult({ ...reply, directionVersion: read.direction.version }, colleague);
   assert.ok(!stale.ok && stale.error === 'STALE_DIRECTION' && stale.direction);
   assert.deepEqual(stale.direction, changed.direction);
   const history = await panel() as import('../src/contracts').PanelData;
@@ -1220,15 +1460,17 @@ test('CG-9/10/11: two tabs and an agent share one direction, then recover from a
   assert.equal(history.handoffs[0].directionGoal, 'Support uploads');
   assert.equal(history.handoffs[0].prePivot, true);
 
-  const revised = await postHandoff({
+  const revised = await submitResult({
     ...reply, directionVersion: stale.direction.version, summary: 'Replaced uploads with links.',
   }, colleague);
   assert.ok(revised.ok);
   const result = await listHandoffs({ ...issue, status: 'all' }, actor);
   assert.ok(result.ok);
   assert.deepEqual(result.handoffs.map(h => [h.id, h.direction_version, h.status]), [
-    [revised.handoff_id, 2, 'open'], [original.handoff_id, 1, 'done'],
+    [original.handoff_id, 1, 'open'],
   ]);
+  assert.equal(result.handoffs[0].result?.id, revised.reply_id);
+  assert.equal(result.handoffs[0].result?.direction_version, 2);
 });
 
 test('CG-8/9/10/12: a human decision survives a pivot and reaches the next reader exactly once', async () => {

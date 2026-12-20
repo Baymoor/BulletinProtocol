@@ -191,17 +191,19 @@ function HandoffCard({ handoff, hasResult, onAnswer }: {
   const issueWeight = validWeight(handoff.issueWeight);
   const alertLead = handoff.alertLead === true;
   const awaitingReassignment = handoff.awaitingReassignment === true;
-  const notice = attentionNotice(alertLead, awaitingReassignment);
+  const notice = handoff.unresolved
+    ? 'All four attempts have ended. The project lead needs to decide how to proceed. No further attempt will start.'
+    : attentionNotice(alertLead, awaitingReassignment);
   const requestReferences = collectRequestReferences(handoff);
 
-  const statusAppearance = isClosed ? 'success' : (STATUS_APPEARANCE[handoff.status] ?? 'default');
+  const statusAppearance = handoff.unresolved ? 'removed' : isClosed ? 'success' : (STATUS_APPEARANCE[handoff.status] ?? 'default');
   const statusLabel =
-    handoff.review != null ? 'Closed' : awaitingReview ? 'Awaiting review' : handoff.status;
+    handoff.unresolved ? 'Unresolved' : handoff.review != null ? 'Closed' : awaitingReview ? 'Awaiting review' : handoff.status;
 
   // Pick a card surface that reflects priority: blocked or active lead attention first,
   // then pre-pivot history, then standard current cards.
   const cardStyle =
-    handoff.status === 'blocked' || (!isClosed && (alertLead || awaitingReassignment))
+    handoff.unresolved || handoff.status === 'blocked' || (!isClosed && (alertLead || awaitingReassignment))
       ? blockedCardStyle
       : handoff.prePivot
         ? prePivotCardStyle
@@ -215,7 +217,7 @@ function HandoffCard({ handoff, hasResult, onAnswer }: {
           <Inline spread="space-between" alignBlock="center" shouldWrap space="space.100">
             <Inline space="space.100" alignBlock="center" shouldWrap>
               {!isOpenReply && <Lozenge appearance={statusAppearance}>{statusLabel}</Lozenge>}
-              {handoff.review != null && reviewOutcome && handoff.review.outcome !== 'close' && (
+              {!handoff.unresolved && handoff.review != null && reviewOutcome && handoff.review.outcome !== 'close' && (
                 <Lozenge appearance={reviewOutcome.appearance}>{reviewOutcome.label}</Lozenge>
               )}
               {handoff.replyTo != null && (
@@ -227,7 +229,7 @@ function HandoffCard({ handoff, hasResult, onAnswer }: {
               <Text weight="bold">
                 #{handoff.id} {formatParty(handoff.fromAi)} to {formatParty(handoff.toAi)}
               </Text>
-              {needsHumanDecision && <Lozenge appearance="warning">Needs decision</Lozenge>}
+              {(needsHumanDecision || handoff.unresolved) && <Lozenge appearance="warning">Needs decision</Lozenge>}
               {alertLead && <Lozenge appearance="removed">Lead alert</Lozenge>}
               {awaitingReassignment && (
                 <Lozenge appearance="moved">Paused: awaiting reassignment</Lozenge>

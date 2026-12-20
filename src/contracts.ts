@@ -24,6 +24,7 @@ export interface PanelReply {
   summary: string;
   referenceUrls: string[];
   outcome?: ReviewOutcome;
+  stillNeeded?: string;
 }
 
 export interface PanelHandoff {
@@ -48,6 +49,7 @@ export interface PanelHandoff {
   followUpOf?: number | null;
   awaitingReview?: boolean;
   alertLead?: boolean;
+  unresolved?: boolean;
   awaitingReassignment?: boolean;
   issueWeight?: number;
   handoffWeight?: number;

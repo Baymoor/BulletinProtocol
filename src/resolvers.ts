@@ -25,6 +25,7 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
       id: reply.id, fromAi: reply.from_ai, summary: reply.summary,
       directionVersion: reply.direction_version, createdAt: reply.created_at,
       referenceUrls: reply.reference_urls, outcome: reply.outcome,
+      stillNeeded: reply.still_needed,
     });
 
     // One project lookup decides both buttons. Provisional policy: only the
@@ -47,6 +48,9 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
         result: panelReply(row.result),
         review: panelReply(row.review),
         awaitingReview: row.awaiting_review,
+        alertLead: row.alert_lead,
+        awaitingReassignment: row.awaiting_reassignment,
+        unresolved: row.unresolved,
         fromAi: row.from_ai,
         toAi: row.to_ai,
         status: row.status,

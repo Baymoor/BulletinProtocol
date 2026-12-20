@@ -26,6 +26,7 @@ const PARTY_LABELS: Record<string, string> = {
   chatgpt: 'ChatGPT',
   gemini: 'Gemini',
   human: 'Developer',
+  unassigned: 'Unassigned',
 };
 
 // Map each final review outcome to a readable label and Atlassian Lozenge appearance.
@@ -106,7 +107,7 @@ export function HandoffReplyBlock({
       <Stack space="space.075">
         <Inline spread="space-between" alignBlock="center" shouldWrap space="space.100">
           <Inline space="space.100" alignBlock="center" shouldWrap>
-            <Lozenge appearance={isReview ? 'success' : 'inprogress'}>
+            <Lozenge appearance={isReview && reply.outcome !== 'follow_up' ? 'success' : 'inprogress'}>
               {isReview ? 'Final review' : 'Result'}
             </Lozenge>
             {outcomeMeta && (
@@ -125,6 +126,12 @@ export function HandoffReplyBlock({
         </Inline>
 
         {summary && <InlineReferenceText text={summary} />}
+        {isReview && reply.stillNeeded && (
+          <Stack space="space.025">
+            <Text weight="semibold">Remaining work</Text>
+            <InlineReferenceText text={reply.stillNeeded} />
+          </Stack>
+        )}
 
         {/* Do not pass handoffId here so reply link boxes never collide with request IDs. */}
         <ReferenceLinkList

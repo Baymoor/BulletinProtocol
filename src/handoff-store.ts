@@ -29,12 +29,18 @@ interface Receipt {
 // Check the actual stored identity and content after Jira authorizes this
 // issue. A database uniqueness conflict can be a concurrent, identical send.
 // It must never turn a different message into a successful acknowledgement.
-async function lookup(submission: Submission) {
+export async function lookup(submission: Submission) {
   const { accountId, issueKey, submissionId } = submission;
   const result = await sql.prepare<Receipt>(
     `SELECT id, fingerprint, published, issue_key, created_by, submission_id
-       FROM handoffs WHERE issue_key = ? AND created_by = ? AND submission_id = ?`
-  ).bindParams(issueKey, accountId, submissionId).execute();
+       FROM handoffs WHERE issue_key = ? AND created_by = ? AND submission_id = ?
+     UNION ALL
+     SELECT id, fingerprint, published, issue_key, created_by, submission_id
+       FROM handoff_replies WHERE issue_key = ? AND created_by = ? AND submission_id = ?`
+  ).bindParams(issueKey, accountId, submissionId, issueKey, accountId, submissionId).execute();
+  if (result.rows.length > 1) {
+    return { ok: false, error: 'SUBMISSION_CONFLICT', message: 'ID reused across actions. Check issue history.' } as const;
+  }
   const row = result.rows[0];
   return row && replaySubmission(submission, {
     recordId: Number(row.id), published: Number(row.published) === 1,
@@ -129,10 +135,17 @@ export async function saveRequest(issue: Issue, submission: Submission, request:
            next_prompt, status, created_by, submission_id, fingerprint, published)
          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
            FROM (SELECT COALESCE(MAX(version), 0) AS version FROM directions WHERE project_key = ?) AS latest
-          WHERE latest.version = ?`
+          WHERE latest.version = ?
+            AND NOT EXISTS (SELECT 1 FROM handoff_replies WHERE issue_key = ? AND created_by = ? AND submission_id = ?)`
       ).bindParams(projectKey, issueKey, directionVersion, fromAi, toAi, summary, nextPrompt,
-        status, accountId, submissionId, fingerprint, complete ? 1 : 0, projectKey, directionVersion).execute();
-      if (Number(insert.rows.affectedRows) === 0) return stale(await activeDirection(projectKey));
+        status, accountId, submissionId, fingerprint, complete ? 1 : 0, projectKey, directionVersion,
+        issueKey, accountId, submissionId).execute();
+      if (Number(insert.rows.affectedRows) === 0) {
+        const winner = await lookup(submission);
+        if (winner && !winner.ok) return winner;
+        if (winner?.disposition === 'replay') return receipt(winner.recordId);
+        return stale(await activeDirection(projectKey));
+      }
       id = Number(insert.rows.insertId);
       if (complete) return receipt(id);
     } catch (error) {

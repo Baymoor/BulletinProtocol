@@ -2,27 +2,18 @@
 // context. Treat every input as untrusted, including the agent labels.
 import { sql, type UpdateQueryResponse } from '@forge/sql';
 import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access';
-import type { Direction, HandoffStatus } from './contracts';
+import type { Direction } from './contracts';
 import { activeDirection } from './direction';
 import { readExchanges } from './exchange-read';
 import { saveRequest } from './handoff-store';
 import { parseReferenceUrlsInput } from './references';
 import { prepareSubmission } from './submission';
+import { isAgent, saveReply } from './reply-store';
+import type { Action } from './lifecycle';
+import type { Agent } from './work-queue';
 
 type Input = Record<string, unknown>;
 type Invocation = { principal?: { accountId?: string }; accountId?: string };
-
-export interface HandoffRow {
-  id: number;
-  direction_version: number;
-  parent_id: number | null;
-  from_ai: string;
-  to_ai: string;
-  summary: string;
-  next_prompt: string;
-  status: HandoffStatus;
-  created_at: string;
-}
 
 interface ArtifactRow {
   handoff_id: number;
@@ -168,6 +159,9 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
       result: row.result,
       review: row.review,
       awaiting_review: row.awaiting_review,
+      alert_lead: row.alert_lead,
+      unresolved: row.unresolved,
+      awaiting_reassignment: row.awaiting_reassignment,
       attachments: files
         .filter((file) => Number(file.handoff_id) === Number(row.id))
         .map((file) => ({
@@ -181,17 +175,7 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
 
 // ---------- tool 3: post-handoff ----------
 
-// Only the panel resolver calls recordDecision. The MCP manifest exposes
-// postHandoff. No value in an untrusted payload can switch these entry points.
-export const postHandoff = tool('post-handoff', (payload, accountId) =>
-  writeHandoff(payload, accountId, 'mcp'));
-export const recordDecision = tool('answer-decision', (payload, accountId) =>
-  writeHandoff(payload, accountId, 'panel'));
-
-// The new request handler is exercised through the Forge invocation boundary
-// locally. Switch the manifest together with submit-result and review-handoff
-// so clients never lose their way to report results during the transition.
-export const postRequest = tool('post-handoff', async (payload, accountId) => {
+export const postHandoff = tool('post-handoff', async (payload, accountId) => {
   if (payload.replyTo !== undefined) {
     return fail('INVALID_INPUT', 'Use submit-result to report work on an existing handoff.');
   }
@@ -202,13 +186,16 @@ export const postRequest = tool('post-handoff', async (payload, accountId) => {
   if (!input.ok) return input;
   const { issueKey, fromAi, toAi, summary, nextPrompt, status, directionVersion, attachmentIds } = input;
   if (fromAi === 'human') return fail('INVALID_INPUT', 'Only the project lead in Jira can send a human answer.');
+  if ((toAi === 'human') !== (status === 'blocked')) {
+    return fail('INVALID_INPUT', 'Use blocked for project lead questions and open for agent work.');
+  }
   const urls = parseReferenceUrlsInput(payload.referenceUrls);
   if (!urls.ok) return fail('INVALID_INPUT', urls.message);
   const fields = { fromAi, toAi, summary, nextPrompt, status, directionVersion };
   const submission = prepareSubmission({ accountId, issueKey }, 'post-handoff', payload.submissionId, {
     ...fields, attachmentIds: attachmentIds.join(','), referenceUrls: JSON.stringify(urls.references),
   });
-  if (!submission.ok) return submission;
+  if (!submission.ok) return fail(submission.error, submission.message ?? 'Check the signed-in Jira account.');
   const issue = await requireIssue(issueKey, attachmentIds.length > 0);
   return saveRequest(issue, submission.submission, {
     ...fields, attachmentIds, references: urls.references,
@@ -264,136 +251,104 @@ function parseHandoff(payload: Input, decision: boolean) {
   return { ok: true as const, issueKey, fromAi, toAi, summary, nextPrompt, status, directionVersion, replyTo, attachmentIds };
 }
 
-async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | 'panel') {
-  const decision = origin === 'panel';
-  const input = parseHandoff(payload, decision);
-  if (!input.ok) return input;
-  const { issueKey, fromAi, summary, nextPrompt, status, directionVersion, replyTo, attachmentIds } = input;
-  let { toAi } = input;
-  const issue = await requireIssue(issueKey, attachmentIds.length > 0);
+// The action key is chosen by Forge. No caller-supplied role or "via"
+// property can turn a tool invocation into a project lead decision.
+export const submitResult = tool('submit-result', (payload, accountId) =>
+  respond(payload, accountId, 'result'));
+export const reviewHandoff = tool('review-handoff', (payload, accountId) =>
+  respond(payload, accountId, 'review'));
 
-  if (decision && !(await isProjectLead(issue.projectKey, accountId))) throw new AccessDenied();
-
-  // The pivot guard: work based on an old direction is rejected, not stored.
-  // This first check catches most old work early. The INSERT below checks again.
-  const active = await activeDirection(issue.projectKey);
-  if (directionVersion !== active.version) return staleDirection(active, directionVersion);
-
-  // Logical foreign key: the parent handoff must exist on the same issue.
-  if (replyTo !== null) {
-    const [parent] = await query<Pick<HandoffRow, 'from_ai' | 'to_ai' | 'status'>>(
-      'SELECT from_ai, to_ai, status FROM handoffs WHERE id = ? AND issue_key = ? AND project_key = ? AND published = 1',
-      replyTo, issueKey, issue.projectKey
-    );
-    if (!parent) {
-      return fail('UNKNOWN_HANDOFF', `Handoff ${replyTo} does not exist on ${issueKey}. Call list-handoffs.`);
+async function respond(payload: Input, accountId: string, kind: 'result' | 'review') {
+  const issueKey = clean(payload.issueKey).toUpperCase();
+  const agent = clean(payload.fromAi).toLowerCase();
+  const handoffId = toInt(payload.handoffId);
+  const directionVersion = toInt(payload.directionVersion);
+  const summary = clean(payload.summary);
+  if (!ISSUE_KEY.test(issueKey) || !isAgent(agent) || !handoffId || handoffId < 1
+      || directionVersion === null || !Number.isInteger(directionVersion) || directionVersion < 0
+      || !summary || summary.length > MAX_SUMMARY) {
+    return fail('INVALID_INPUT', 'Check issueKey, handoffId, directionVersion, fromAi and summary (1–2000 characters).');
+  }
+  const urls = parseReferenceUrlsInput(payload.referenceUrls);
+  if (!urls.ok) return fail('INVALID_INPUT', urls.message);
+  const base = { issueKey, handoffId, directionVersion, actor: { via: 'mcp' as const, agent, accountId } };
+  const stillNeeded = clean(payload.stillNeeded);
+  const outcome = clean(payload.outcome);
+  const available = new Set<Agent>();
+  let action: Action;
+  if (kind === 'review') {
+    if (outcome !== 'accept' && outcome !== 'follow_up') {
+      return fail('INVALID_INPUT', 'Choose accept or follow_up. Direct closure is reserved for the project lead in Jira.');
     }
-    const needsHuman = parent.status === 'blocked' && parent.to_ai === 'human';
-    if (decision) {
-      if (!needsHuman) return fail('NOT_PENDING', 'This question is no longer waiting for a decision.');
-      toAi = parent.from_ai;
-    } else if (needsHuman) {
-      return fail('HUMAN_DECISION_REQUIRED', 'The project lead must answer this question in the Jira panel.');
+    if (stillNeeded.length > MAX_NEXT_PROMPT ||
+        (payload.stillNeeded !== undefined && typeof payload.stillNeeded !== 'string') ||
+        (payload.availableAgents !== undefined && typeof payload.availableAgents !== 'string')) {
+      return fail('INVALID_INPUT', 'Use up to 4000 characters for stillNeeded and a comma-separated availableAgents list.');
     }
-  }
-
-  // Logical foreign key: every referenced file must be attached to the issue.
-  const unknown = attachmentIds.filter((id) => !issue.attachments.some((file) => file.attachment_id === id));
-  if (unknown.length > 0) {
-    return fail('UNKNOWN_ATTACHMENT', `Not attached to ${issueKey}: ${unknown.join(', ')}. Call list-attachments.`);
-  }
-
-  // The direction can change while this function is running, after the first
-  // check. Forge SQL has no transactions, so one more separate check would leave
-  // the same gap. Instead, the INSERT does the check itself: the inner SELECT
-  // finds the project's newest version (0 if none is set), and the row is only
-  // written if that is still the version this work was based on.
-  // Recheck the pending question in the insert. A previous reply may already
-  // be stored even if the separate parent update has not finished. Only
-  // these constant SQL fragments vary between the two entry points.
-  const pendingQuestion = decision ? `
-         JOIN handoffs AS question ON question.id = ? AND question.issue_key = ?
-           AND question.published = 1 AND question.status = 'blocked' AND question.to_ai = 'human'
-         LEFT JOIN handoffs AS answer ON answer.parent_id = question.id` : '';
-  const inserted = await sql
-    .prepare<UpdateQueryResponse>(
-      `INSERT INTO handoffs
-         (project_key, issue_key, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, status, created_by)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-         FROM (SELECT COALESCE(MAX(version), 0) AS version FROM directions WHERE project_key = ?) AS latest${pendingQuestion}
-        WHERE latest.version = ?${decision ? ' AND answer.id IS NULL' : ''}`
-    )
-    .bindParams(
-      issue.projectKey,
-      issueKey,
-      directionVersion,
-      replyTo,
-      fromAi,
-      toAi,
-      summary,
-      nextPrompt,
-      status,
-      accountId,
-      // Bind the parameters of the direction and optional decision checks.
-      issue.projectKey,
-      ...(decision ? [replyTo, issueKey] : []),
-      directionVersion
-    )
-    .execute();
-
-  // Nothing was written, so no attachment is linked. The parent stays as it
-  // is, except in the one case explained below.
-  if (Number(inserted.rows.affectedRows) === 0) {
-    const current = await activeDirection(issue.projectKey);
-    if (decision && current.version === directionVersion) {
-      // The direction is unchanged, so the insert wrote nothing because this
-      // question already has an answer. Normally the question is closed too.
-      // But storing the answer and closing the question are two statements,
-      // and an earlier save can have stopped between them. The question would
-      // then stay blocked forever, because every new answer ends up here.
-      // So finish that earlier save. The stored answer stays the only one,
-      // and this attempt is not saved.
-      if (replyTo !== null) await closeHandoff(replyTo, issueKey);
-      return fail('NOT_PENDING', 'An earlier answer to this question is already saved. This one was not saved.');
+    // A reviewer can name available clients but cannot grant them Jira
+    // access. An empty list pauses this task when a new attempt is needed.
+    for (const name of clean(payload.availableAgents).toLowerCase().split(',').map(s => s.trim()).filter(Boolean)) {
+      if (!isAgent(name)) return fail('INVALID_INPUT', 'Use claude, gemini or chatgpt in availableAgents.');
+      available.add(name);
     }
-    return staleDirection(current, directionVersion);
+    action = { ...base, kind, outcome, stillNeeded, available };
+  } else {
+    if (payload.outcome !== undefined || payload.stillNeeded !== undefined || payload.availableAgents !== undefined) {
+      return fail('INVALID_INPUT', 'Review fields belong on review-handoff.');
+    }
+    action = { ...base, kind };
   }
-  const handoffId = Number(inserted.rows.insertId);
-
-  // One statement per query and no cross-statement transaction: the handoff is
-  // written first, so the worst case is a brief with fewer file links.
-  for (const id of attachmentIds) {
-    const file = issue.attachments.find((candidate) => candidate.attachment_id === id)!;
-    await query(
-      `INSERT INTO artifacts (handoff_id, issue_key, attachment_id, filename, mime_type, size_bytes)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      handoffId,
-      issueKey,
-      file.attachment_id,
-      file.filename,
-      file.mime_type,
-      file.size_bytes
-    );
-  }
-
-  // A reply closes the handoff it answers. If the save stops before this
-  // statement, a human answer is repaired on the next attempt (see NOT_PENDING).
-  if (replyTo !== null) await closeHandoff(replyTo, issueKey);
-
-  return {
-    ok: true as const,
-    handoff_id: handoffId,
-    issue_key: issueKey,
-    from_ai: fromAi,
-    to_ai: toAi,
-    status,
-    direction_version: directionVersion,
-    closed_handoff_id: replyTo,
-    attachments_linked: attachmentIds.length,
-  };
+  const prepared = prepareSubmission({ accountId, issueKey }, kind === 'result' ? 'submit-result' : 'review-handoff',
+    payload.submissionId, { handoffId, directionVersion, agent, summary, outcome, stillNeeded,
+      availableAgents: [...available].sort().join(','), referenceUrls: JSON.stringify(urls.references) });
+  if (!prepared.ok) return fail(prepared.error, prepared.message ?? 'Check the signed-in Jira account.');
+  const issue = await requireIssue(issueKey);
+  const result = await saveReply(issue.projectKey, action, prepared.submission, summary, urls.references);
+  if (result.ok) return result;
+  return fail(result.error, result.message ?? 'Check issue access.',
+    'direction' in result ? { direction: result.direction } : {});
 }
 
-// ---------- tool 4: list-attachments ----------
+// CG-12 answers remain a separate panel-only operation. Only this resolver
+// may set the human label or create a legacy parent_id link. A second save
+// repairs an interrupted close while preserving the original answer.
+export const recordDecision = tool('answer-decision', async (payload, accountId) => {
+  const input = parseHandoff(payload, true);
+  if (!input.ok) return input;
+  const { issueKey, summary, nextPrompt, directionVersion, replyTo } = input;
+  if (!replyTo) return fail('INVALID_INPUT', 'Choose a pending question.');
+  const issue = await requireIssue(issueKey);
+  if (!(await isProjectLead(issue.projectKey, accountId))) throw new AccessDenied();
+  const active = await activeDirection(issue.projectKey);
+  if (directionVersion !== active.version) return staleDirection(active, directionVersion);
+  const [parent] = await query<{ from_ai: string; to_ai: string; status: string }>(
+    'SELECT from_ai, to_ai, status FROM handoffs WHERE id = ? AND issue_key = ? AND project_key = ? AND published = 1',
+    replyTo, issueKey, issue.projectKey);
+  if (!parent) return fail('UNKNOWN_HANDOFF', 'This question does not exist on the selected issue.');
+  if (parent.status !== 'blocked' || parent.to_ai !== 'human') {
+    return fail('NOT_PENDING', 'This question is no longer waiting for a decision.');
+  }
+  const inserted = await sql.prepare<UpdateQueryResponse>(
+    `INSERT INTO handoffs
+       (project_key, issue_key, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, status, created_by)
+     SELECT q.project_key, q.issue_key, ?, q.id, 'human', q.from_ai, ?, ?, 'open', ?
+       FROM handoffs q LEFT JOIN handoffs a ON a.parent_id = q.id AND a.issue_key = q.issue_key
+      WHERE q.id = ? AND q.issue_key = ? AND q.project_key = ? AND q.published = 1
+        AND q.status = 'blocked' AND q.to_ai = 'human' AND a.id IS NULL
+        AND ? = (SELECT COALESCE(MAX(version), 0) FROM directions WHERE project_key = ?)`
+  ).bindParams(directionVersion, summary, nextPrompt, accountId, replyTo, issueKey,
+    issue.projectKey, directionVersion, issue.projectKey).execute();
+  if (Number(inserted.rows.affectedRows) === 0) {
+    const current = await activeDirection(issue.projectKey);
+    if (current.version !== directionVersion) return staleDirection(current, directionVersion);
+    await closeHandoff(replyTo, issueKey);
+    return fail('NOT_PENDING', 'An earlier answer to this question is already saved. This one was not saved.');
+  }
+  await closeHandoff(replyTo, issueKey);
+  return { ok: true as const, handoff_id: Number(inserted.rows.insertId) };
+});
+
+// ---------- tool 6: list-attachments ----------
 
 export const listAttachments = tool('list-attachments', async (payload) => {
   const issueKey = clean(payload.issueKey).toUpperCase();
