@@ -4,6 +4,10 @@ import { sql, type UpdateQueryResponse } from '@forge/sql';
 import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access';
 import type { Direction, HandoffStatus } from './contracts';
 import { activeDirection } from './direction';
+import { readExchanges } from './exchange-read';
+import { saveRequest } from './handoff-store';
+import { parseReferenceUrlsInput } from './references';
+import { prepareSubmission } from './submission';
 
 type Input = Record<string, unknown>;
 type Invocation = { principal?: { accountId?: string }; accountId?: string };
@@ -84,7 +88,7 @@ const tool = <Result>(name: string, handler: (input: Input, accountId: string) =
       }
       // Avoid recording issue details, query parameters or credentials in logs.
       console.error(name, error instanceof Error ? error.name : 'Unknown error');
-      if (error instanceof Error && /doesn't exist|does not exist|no such table/i.test(error.message)) {
+      if (error instanceof Error && /doesn't exist|does not exist|no such (table|column)|unknown column/i.test(error.message)) {
         return fail('NOT_READY', 'The database is still being set up. Try again in a minute.');
       }
       return fail('INTERNAL_ERROR', 'The request failed. Check app consent and try again.');
@@ -131,34 +135,14 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
 
   // Anyone who can see this issue can read its handoffs. toAi only filters results.
   const issue = await requireIssue(issueKey);
-  const conditions = ['issue_key = ?', 'project_key = ?'];
-  const params = [issueKey, issue.projectKey];
-  if (toAi) {
-    conditions.push('to_ai = ?');
-    params.push(toAi);
-  }
-  if (status !== 'all') {
-    conditions.push('status = ?');
-    params.push(status);
-  }
-
-  // limit is a validated integer between 1 and 25, so it is safe to inline.
-  const rows = await query<HandoffRow>(
-    `SELECT id, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, status, created_at
-       FROM handoffs
-      WHERE ${conditions.join(' AND ')}
-      ORDER BY created_at DESC, id DESC
-      LIMIT ${limit}`,
-    ...params
-  );
-
+  const rows = await readExchanges(issueKey, issue.projectKey, { limit, toAi, status });
   const ids = rows.map((row) => Number(row.id));
   const files = ids.length
     ? await query<ArtifactRow>(
         `SELECT handoff_id, attachment_id, filename, mime_type
            FROM artifacts
-          WHERE handoff_id IN (${ids.map(() => '?').join(', ')})`,
-        ...ids
+          WHERE issue_key = ? AND handoff_id IN (${ids.map(() => '?').join(', ')})`,
+        issueKey, ...ids
       )
     : [];
 
@@ -179,6 +163,11 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
       direction_version: Number(row.direction_version),
       pre_pivot: Number(row.direction_version) < active.version,
       created_at: row.created_at,
+      reference_urls: row.reference_urls,
+      follow_up_of: row.follow_up_of,
+      result: row.result,
+      review: row.review,
+      awaiting_review: row.awaiting_review,
       attachments: files
         .filter((file) => Number(file.handoff_id) === Number(row.id))
         .map((file) => ({
@@ -199,11 +188,37 @@ export const postHandoff = tool('post-handoff', (payload, accountId) =>
 export const recordDecision = tool('answer-decision', (payload, accountId) =>
   writeHandoff(payload, accountId, 'panel'));
 
-async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | 'panel') {
-  const decision = origin === 'panel';
+// The new request handler is exercised through the Forge invocation boundary
+// locally. Switch the manifest together with submit-result and review-handoff
+// so clients never lose their way to report results during the transition.
+export const postRequest = tool('post-handoff', async (payload, accountId) => {
+  if (payload.replyTo !== undefined) {
+    return fail('INVALID_INPUT', 'Use submit-result to report work on an existing handoff.');
+  }
+  if (payload.attachmentIds !== undefined && typeof payload.attachmentIds !== 'string') {
+    return fail('INVALID_INPUT', 'attachmentIds must be comma-separated Jira attachment IDs.');
+  }
+  const input = parseHandoff(payload, false);
+  if (!input.ok) return input;
+  const { issueKey, fromAi, toAi, summary, nextPrompt, status, directionVersion, attachmentIds } = input;
+  if (fromAi === 'human') return fail('INVALID_INPUT', 'Only the project lead in Jira can send a human answer.');
+  const urls = parseReferenceUrlsInput(payload.referenceUrls);
+  if (!urls.ok) return fail('INVALID_INPUT', urls.message);
+  const fields = { fromAi, toAi, summary, nextPrompt, status, directionVersion };
+  const submission = prepareSubmission({ accountId, issueKey }, 'post-handoff', payload.submissionId, {
+    ...fields, attachmentIds: attachmentIds.join(','), referenceUrls: JSON.stringify(urls.references),
+  });
+  if (!submission.ok) return submission;
+  const issue = await requireIssue(issueKey, attachmentIds.length > 0);
+  return saveRequest(issue, submission.submission, {
+    ...fields, attachmentIds, references: urls.references,
+  });
+});
+
+function parseHandoff(payload: Input, decision: boolean) {
   const issueKey = clean(payload.issueKey).toUpperCase();
   const fromAi = decision ? 'human' : clean(payload.fromAi).toLowerCase();
-  let toAi = clean(payload.toAi).toLowerCase();
+  const toAi = clean(payload.toAi).toLowerCase();
   const summary = clean(payload.summary);
   const nextPrompt = clean(payload.nextPrompt);
   const status = clean(payload.status).toLowerCase() || 'open';
@@ -246,6 +261,15 @@ async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | '
     return fail('INVALID_INPUT', 'attachmentIds must be comma-separated ids from list-attachments.');
   }
 
+  return { ok: true as const, issueKey, fromAi, toAi, summary, nextPrompt, status, directionVersion, replyTo, attachmentIds };
+}
+
+async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | 'panel') {
+  const decision = origin === 'panel';
+  const input = parseHandoff(payload, decision);
+  if (!input.ok) return input;
+  const { issueKey, fromAi, summary, nextPrompt, status, directionVersion, replyTo, attachmentIds } = input;
+  let { toAi } = input;
   const issue = await requireIssue(issueKey, attachmentIds.length > 0);
 
   if (decision && !(await isProjectLead(issue.projectKey, accountId))) throw new AccessDenied();
@@ -258,7 +282,7 @@ async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | '
   // Logical foreign key: the parent handoff must exist on the same issue.
   if (replyTo !== null) {
     const [parent] = await query<Pick<HandoffRow, 'from_ai' | 'to_ai' | 'status'>>(
-      'SELECT from_ai, to_ai, status FROM handoffs WHERE id = ? AND issue_key = ? AND project_key = ?',
+      'SELECT from_ai, to_ai, status FROM handoffs WHERE id = ? AND issue_key = ? AND project_key = ? AND published = 1',
       replyTo, issueKey, issue.projectKey
     );
     if (!parent) {
@@ -289,7 +313,7 @@ async function writeHandoff(payload: Input, accountId: string, origin: 'mcp' | '
   // these constant SQL fragments vary between the two entry points.
   const pendingQuestion = decision ? `
          JOIN handoffs AS question ON question.id = ? AND question.issue_key = ?
-           AND question.status = 'blocked' AND question.to_ai = 'human'
+           AND question.published = 1 AND question.status = 'blocked' AND question.to_ai = 'human'
          LEFT JOIN handoffs AS answer ON answer.parent_id = question.id` : '';
   const inserted = await sql
     .prepare<UpdateQueryResponse>(
@@ -379,8 +403,10 @@ export const listAttachments = tool('list-attachments', async (payload) => {
   const issue = await requireIssue(issueKey, true);
 
   const links = await query<Pick<ArtifactRow, 'handoff_id' | 'attachment_id'>>(
-    'SELECT attachment_id, handoff_id FROM artifacts WHERE issue_key = ? ORDER BY handoff_id',
-    issueKey
+    `SELECT a.attachment_id, a.handoff_id FROM artifacts a
+       JOIN handoffs h ON h.id = a.handoff_id AND h.issue_key = a.issue_key
+      WHERE a.issue_key = ? AND h.project_key = ? AND h.published = 1 ORDER BY a.handoff_id`,
+    issueKey, issue.projectKey
   );
 
   return {

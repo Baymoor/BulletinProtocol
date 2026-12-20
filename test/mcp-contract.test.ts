@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parse } from 'yaml';
+import { EXCHANGE_MIGRATIONS } from '../src/exchange-schema';
 
 // Check the actual manifest the client discovers. A TypeScript unit test
 // calling a handler directly cannot catch a broken action key or a field
@@ -53,7 +54,7 @@ for (const tool of expected) {
   });
 }
 
-test('SQL: every stored field is shown on the diagram for its table', () => {
+test('SQL: every field from v001–v003 is shown on the original diagram', () => {
   const schema = readFileSync('src/schema.ts', 'utf8');
   const svg = readFileSync('docs/architecture/forge-sql.svg', 'utf8');
   const tables = [...schema.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\s*\)\s*`/g)];
@@ -65,5 +66,22 @@ test('SQL: every stored field is shown on the diagram for its table', () => {
     const shownFields = [...card.matchAll(/<text class="field"[^>]*>(\w+)<\/text>/g)].map(m => m[1]);
     assert.ok(expectedFields.length > 0);
     assert.deepEqual(shownFields.sort(), expectedFields.sort(), table);
+  }
+});
+
+test('SQL: each additional column appears under the right table in the exchange contract', () => {
+  const fields = new Map<string, string[]>();
+  for (const [, ddl] of EXCHANGE_MIGRATIONS) {
+    const add = ddl.match(/ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)/);
+    if (add) fields.set(add[1], [...(fields.get(add[1]) ?? []), add[2]]);
+    const create = ddl.match(/CREATE TABLE IF NOT EXISTS (\w+)/);
+    if (create) fields.set(create[1],
+      [...ddl.matchAll(/^\s*(\w+)\s+(?:BIGINT|VARCHAR|INT|DATETIME)\b/gm)].map(m => m[1]));
+  }
+  assert.equal(fields.size, 3);
+  for (const [table, expected] of fields) {
+    const row = spec.split(/\r?\n/).find(line => line.startsWith('| `' + table + '` |'));
+    assert.ok(row, table);
+    assert.deepEqual([...row.split('|')[2].matchAll(/`(\w+)`/g)].map(m => m[1]), expected, table);
   }
 });

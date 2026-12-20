@@ -1,7 +1,8 @@
-// Forge SQL schema: 3 tables, created through the migrationRunner.
+// Keep the first three tables unchanged for installed sites. The additive
+// exchange migrations add result/review rows and source-specific links.
 //
 // Forge SQL (TiDB, MySQL-compatible) does NOT enforce foreign keys, so the
-// relations below are logical. tools.js checks them before every insert:
+// relations below are logical. Writers check them before every insert:
 //   handoffs.direction_version -> directions (project_key, version)
 //   handoffs.parent_id         -> handoffs.id
 //   artifacts.handoff_id       -> handoffs.id
@@ -18,6 +19,7 @@
 
 import { migrationRunner } from '@forge/sql';
 import { Queue } from '@forge/events';
+import { EXCHANGE_MIGRATIONS } from './exchange-schema';
 
 export const CREATE_DIRECTIONS = `
   CREATE TABLE IF NOT EXISTS directions (
@@ -73,6 +75,10 @@ const migrations = migrationRunner
   .enqueue('v001_create_directions', CREATE_DIRECTIONS)
   .enqueue('v002_create_handoffs', CREATE_HANDOFFS)
   .enqueue('v003_create_artifacts', CREATE_ARTIFACTS);
+
+for (const [name, ddl] of EXCHANGE_MIGRATIONS) {
+  migrations.enqueue(name, ddl);
+}
 
 const queue = new Queue({ key: 'schema-migration-queue' });
 

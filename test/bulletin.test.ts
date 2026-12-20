@@ -7,6 +7,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from 'rea
 // Replace only the Forge platform boundary. The app still executes its own
 // query text, key validation, permission checks, version guard and resolver.
 let database: DatabaseSync;
+const migrations: Array<{ name: string; ddl: string }> = [];
 let jiraStatus: number;
 let projectLead: string | undefined;
 let deniedIssue: string | undefined;
@@ -55,7 +56,7 @@ const prepare = (sql: string) => ({
 mock.module('@forge/api', { exports: { asUser: () => ({ requestJira }), route: String.raw } });
 mock.module('@forge/sql', { exports: {
   sql: { prepare },
-  migrationRunner: { enqueue() { return this; } },
+  migrationRunner: { enqueue(name: string, ddl: string) { migrations.push({ name, ddl }); return this; } },
 } });
 mock.module('@forge/events', { exports: { Queue: class {} } });
 
@@ -95,8 +96,9 @@ mock.module('@forge/react', { exports: {
 } });
 mock.module('@forge/bridge', { exports: { makeInvoke: () => invoke } });
 
-const { CREATE_ARTIFACTS, CREATE_DIRECTIONS, CREATE_HANDOFFS }: typeof import('../src/schema') = require('../src/schema');
-const { getDirection, listHandoffs, postHandoff, listAttachments }: typeof import('../src/tools') = require('../src/tools');
+require('../src/schema');
+const { storeReferences }: typeof import('../src/handoff-store') = require('../src/handoff-store');
+const { getDirection, listHandoffs, postHandoff, postRequest, listAttachments }: typeof import('../src/tools') = require('../src/tools');
 const { handler }: typeof import('../src/resolvers') = require('../src/resolvers');
 require('../src/frontend/index');
 
@@ -110,16 +112,21 @@ beforeEach(() => {
   loseResponseTo = undefined;
   canonicalKey = undefined;
   database = new DatabaseSync(':memory:');
+  applyMigrations();
+});
+
+function applyMigrations(start = 0, end = migrations.length) {
   // Run the app's DDL with SQLite's primary key syntax and without MySQL's
   // inline secondary indexes. A real Forge deployment still needs its own test.
-  for (const ddl of [CREATE_DIRECTIONS, CREATE_HANDOFFS, CREATE_ARTIFACTS]) {
+  for (const { ddl } of migrations.slice(start, end)) {
     database.exec(ddl
+      .replace('ADD COLUMN IF NOT EXISTS', 'ADD COLUMN')
       .replace('BIGINT', 'INTEGER')
       .replace('AUTO_INCREMENT ', '')
       .replace(/UNIQUE KEY \w+/g, 'UNIQUE')
       .replace(/,\s*KEY idx_[^()]+\([^)]*\)/g, ''));
   }
-});
+}
 afterEach(() => database.close());
 
 const panel = (projectKey = 'CG') => handler({
@@ -132,6 +139,185 @@ const setDirection = (version: number) => database
   .prepare('INSERT INTO directions (project_key, version, goal, pivot_reason, created_by) VALUES (?, ?, ?, ?, ?)')
   .run('CG', version, `Goal ${version}`, version === 1 ? null : `Reason ${version}`, 'alice');
 const storedHandoffs = () => database.prepare('SELECT * FROM handoffs ORDER BY id').all().map((row) => ({ ...row }));
+
+// Exercise the candidate request handler with the same Forge invocation,
+// issue resolver and SQLite fixture as the existing client contract.
+const request = {
+  ...handoff, submissionId: 'diagram-1', attachmentIds: '18',
+  referenceUrls: 'https://example.org/a%20b#L19\nhttps://example.org/q?a=1%2F2',
+};
+const candidatePanel = async () => {
+  const data = await panel() as import('../src/contracts').PanelData;
+  assert.ok(data.ready);
+  return data.handoffs as Array<import('../src/contracts').PanelHandoff & {
+    awaitingReview: boolean; referenceUrls: string[]; followUpOf: number | null;
+    result?: { id: number; referenceUrls: string[] }; review?: { outcome: string };
+  }>;
+};
+
+test('Upgrade: run the eight additive migrations over populated v003 tables without hiding older history', async () => {
+  assert.deepEqual(migrations.map(step => step.name.slice(0, 4)),
+    Array.from({ length: 11 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
+  database.close();
+  database = new DatabaseSync(':memory:');
+  applyMigrations(0, 3);
+  setDirection(1);
+  database.exec(`INSERT INTO handoffs(project_key, issue_key, direction_version, from_ai, to_ai, summary,
+    next_prompt, created_by) VALUES ('CG','CG-8',1,'claude','gemini','Original','Check it','alice'),
+    ('CG','CG-8',1,'gemini','claude','Another','Test it','bob')`);
+  applyMigrations(3);
+  const old = await listHandoffs(issue, actor);
+  assert.ok(old.ok);
+  assert.deepEqual(old.handoffs.map(message => message.summary), ['Another', 'Original']);
+  assert.deepEqual((await candidatePanel()).map(row => row.referenceUrls), [[], []]);
+});
+
+test('Request: malformed IDs, unsafe links, legacy replies and unknown files leave no new work', async () => {
+  for (const change of [{ submissionId: undefined }, { submissionId: 'bad id' }, { replyTo: 1 },
+    { fromAi: 'human' }, { attachmentIds: [] }, { referenceUrls: 'https://a.org\nhttp://b.org' },
+    { referenceUrls: 'https://user:pass@a.org' }]) {
+    const response = await postRequest({ ...request, ...change }, actor);
+    assert.ok(!response.ok && response.error === 'INVALID_INPUT');
+  }
+  assert.equal(statements, 0);
+  const bad = await postRequest({ ...request, attachmentIds: '99' }, actor);
+  assert.ok(!bad.ok && bad.error === 'UNKNOWN_ATTACHMENT');
+  assert.deepEqual(storedHandoffs(), []);
+});
+
+test('Request: a lost confirmation replays once after a pivot, but changed work and revoked access fail', async () => {
+  const first = await postRequest(request, actor);
+  assert.ok(first.ok);
+  setDirection(1);
+  assert.deepEqual(await postRequest(request, actor), first);
+  for (const changed of [{ summary: 'Different' }, { referenceUrls: 'https://example.org/b' },
+    { attachmentIds: '' }, { directionVersion: 1 }]) {
+    const conflict = await postRequest({ ...request, ...changed }, actor);
+    assert.ok(!conflict.ok && conflict.error === 'SUBMISSION_CONFLICT');
+  }
+  const other = await postRequest({ ...request, directionVersion: 1 }, colleague);
+  assert.ok(other.ok && other.handoff_id !== first.handoff_id);
+  assert.equal(storedHandoffs().length, 2);
+  deniedIssue = issue.issueKey;
+  const before = statements;
+  const denied = await postRequest(request, actor);
+  assert.ok(!denied.ok && denied.error === 'ACCESS_DENIED');
+  assert.equal(statements, before);
+});
+
+test('Request: the same send racing twice gives one request, one file and one copy of each URL', async () => {
+  const [a, b] = await Promise.all([postRequest(request, actor), postRequest(request, actor)]);
+  assert.ok(a.ok && b.ok);
+  assert.deepEqual(a, b);
+  assert.equal(storedHandoffs().length, 1);
+  assert.equal(database.prepare('SELECT count(*) AS n FROM artifacts').get()?.n, 1);
+  assert.equal(database.prepare('SELECT count(*) AS n FROM handoff_references').get()?.n, 2);
+});
+
+for (const stage of ['INSERT INTO handoff_references', 'INSERT INTO artifacts', 'UPDATE handoffs SET published']) {
+  test('Request: hidden until retry after interruption at ' + stage, async () => {
+    beforeStatement = text => {
+      if (!text.trimStart().startsWith(stage)) return;
+      beforeStatement = () => {};
+      throw new Error('Simulated outage');
+    };
+    const pending = await postRequest(request, actor);
+    assert.ok(!pending.ok && pending.error === 'SAVE_PENDING');
+    const [hidden] = storedHandoffs();
+    assert.equal(hidden.published, 0);
+    const list = await listHandoffs({ ...issue, status: 'all' }, colleague);
+    assert.ok(list.ok && list.handoffs.length === 0);
+    assert.deepEqual(await candidatePanel(), []);
+    const attachments = await listAttachments(issue, colleague);
+    assert.ok(attachments.ok && attachments.attachments[0].handoff_ids.length === 0);
+    const altered = await postRequest({ ...request, referenceUrls: '' }, actor);
+    assert.ok(!altered.ok && altered.error === 'SUBMISSION_CONFLICT');
+    const retry = await postRequest(request, actor);
+    assert.ok(retry.ok && retry.handoff_id === hidden.id);
+    assert.equal(storedHandoffs().length, 1);
+    const delivered = await listHandoffs(issue, colleague);
+    assert.ok(delivered.ok && delivered.handoffs.length === 1);
+    assert.deepEqual(delivered.handoffs[0].reference_urls, request.referenceUrls.split('\n'));
+    assert.equal(delivered.handoffs[0].attachments[0].attachment_id, '18');
+    assert.deepEqual((await candidatePanel())[0].referenceUrls, request.referenceUrls.split('\n'));
+  });
+}
+
+test('Request: a pivot during link storage prevents publication even if the sender retries', async () => {
+  beforeStatement = text => {
+    if (!text.trimStart().startsWith('UPDATE handoffs SET published')) return;
+    beforeStatement = () => {};
+    setDirection(1);
+  };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const rejected = await postRequest(request, actor);
+    assert.ok(!rejected.ok && rejected.error === 'STALE_DIRECTION');
+  }
+  assert.deepEqual(await candidatePanel(), []);
+  assert.equal(storedHandoffs()[0].published, 0);
+  const revised = await postRequest({ ...request, directionVersion: 1, submissionId: 'revised' }, actor);
+  assert.ok(revised.ok);
+  assert.deepEqual((await candidatePanel()).map(row => row.id), [revised.handoff_id]);
+});
+
+test('Exchange: a pending review stays visible after 26 posts and links stay with the correct author', async () => {
+  const first = await postRequest(request, actor);
+  assert.ok(first.ok);
+  const id = first.handoff_id;
+  // Seed the two independently authored rows until the action adapters land.
+  const reply = database.prepare(`INSERT INTO handoff_replies (handoff_id, kind, issue_key,
+    direction_version, from_ai, created_by, summary, outcome, submission_id, fingerprint, published)
+    VALUES (?, ?, 'CG-8', 0, ?, ?, ?, ?, ?, 'fixture', ?)`);
+  const result = () => reply.run(id, 'result', 'gemini', 'bob', 'Checked', null, 'response', 0);
+  const resultId = Number(result().lastInsertRowid);
+  assert.throws(() => reply.run(id, 'result', 'gemini', 'bob', 'Duplicate', null, 'other', 1), /UNIQUE/);
+  const resultUrls = ['https://example.org/sample#L5'];
+  await storeReferences('reply_id', resultId, resultUrls);
+  assert.equal((await candidatePanel())[0].result, undefined);
+  database.prepare('UPDATE handoff_replies SET published = 1 WHERE id = ?').run(resultId);
+  for (let i = 0; i < 26; i++) {
+    assert.ok((await postRequest({ ...handoff, submissionId: 'independent-' + i }, actor)).ok);
+  }
+  const inbox = await listHandoffs({ ...issue, toAi: 'claude', limit: 1 }, actor);
+  assert.ok(inbox.ok);
+  const [waiting] = inbox.handoffs;
+  assert.equal(waiting.id, id);
+  assert.equal(waiting.awaiting_review, true);
+  assert.equal(waiting.status, 'open');
+  assert.equal(waiting.result?.from_ai, 'gemini');
+  assert.deepEqual(waiting.result?.reference_urls, resultUrls);
+  assert.deepEqual(waiting.reference_urls, request.referenceUrls.split('\n'));
+  const [card] = await candidatePanel();
+  assert.ok(card.awaitingReview);
+  assert.equal(card.result?.id, resultId);
+  assert.deepEqual(card.result?.referenceUrls, resultUrls);
+  const review = reply.run(id, 'review', 'claude', 'alice', 'Approved', 'accept', 'final', 1);
+  assert.throws(() => reply.run(id, 'review', 'claude', 'alice', 'Other', 'accept', 'extra', 1), /UNIQUE/);
+  await storeReferences('reply_id', Number(review.lastInsertRowid), ['https://example.org/review']);
+  database.prepare("UPDATE handoffs SET status = 'done' WHERE id = ?").run(id);
+  const closed = await listHandoffs({ ...issue, status: 'done' }, actor);
+  assert.ok(closed.ok);
+  assert.equal(closed.handoffs[0].awaiting_review, false);
+  assert.equal(closed.handoffs[0].review?.outcome, 'accept');
+  assert.deepEqual(closed.handoffs[0].review?.reference_urls, ['https://example.org/review']);
+  assert.deepEqual(closed.handoffs[0].result?.reference_urls, resultUrls);
+});
+
+test('Exchange: a previous attempt is unique and never discloses a restricted issue', async () => {
+  const first = await postRequest({ ...handoff, submissionId: 'first', issueKey: 'CG-9' }, actor);
+  const second = await postRequest(request, actor);
+  const third = await postRequest({ ...handoff, submissionId: 'third' }, actor);
+  assert.ok(first.ok && second.ok && third.ok);
+  const link = database.prepare('UPDATE handoffs SET follow_up_of = ? WHERE id = ?');
+  link.run(first.handoff_id, second.handoff_id);
+  assert.throws(() => link.run(first.handoff_id, third.handoff_id), /UNIQUE/);
+  link.run(second.handoff_id, third.handoff_id);
+  deniedIssue = 'CG-9';
+  const visible = await listHandoffs(issue, actor);
+  assert.ok(visible.ok);
+  assert.deepEqual(visible.handoffs.map(row => row.follow_up_of), [second.handoff_id, null]);
+  assert.deepEqual((await candidatePanel()).map(row => row.followUpOf), [second.handoff_id, null]);
+});
 
 test('CG-8: an unset project returns v0 and a reader can retrieve the exact handoff', async () => {
   const direction = await getDirection({ projectKey: 'cg' }, actor);

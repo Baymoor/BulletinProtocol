@@ -2,16 +2,32 @@
 
 The [manifest](../../manifest.yml) registers four tools. [tools.ts](../../src/tools.ts) handles their inputs and results. The [Jira project page](../../src/project.ts) and [issue panel](../../src/resolvers.ts) are separate UI Kit entry points. Both share the [direction rules](../../src/direction.ts). Only a Jira project lead can publish a direction.
 
-## Start with the issue
+## Start with the issue · original schema through v003
 
 ![A handoff belongs to a Jira issue. Its project key and direction version locate its original goal. A parent links replies, and artifacts store Jira attachment metadata.](forge-sql.svg)
 
 Trace one row in the middle table. If it says `DEMO-1` and version 2, match its project key `DEMO` and version 2 in `directions`. Other projects can also have a version 2. If the latest version in DEMO is 3, the reader sees `pre_pivot: true`. The app calculates that flag when reading. It preserves the original message and version.
 
-- The [schema](../../src/schema.ts) has three tables, each with a numeric primary key. The unique direction key is `(project_key, version)`. Before the first publish there is no direction row and the active version is 0.
+- The [original schema](../../src/schema.ts) has three tables, each with a numeric primary key. The unique direction key is `(project_key, version)`. Before the first publish there is no direction row and the active version is 0.
 - A reply has a `parent_id` on the same issue. The column is nullable. Schema constraints alone do not restrict the number of replies.
 - The unique attachment pair is `(handoff_id, attachment_id)`. The same Jira file may be referenced in different handoffs. The artifact records metadata. Jira hosts the file.
 - A project viewer can read direction history on the project page without an issue. The page has no method to list issues or count handoffs. An issue-level read checks that issue with Jira as the current caller.
+
+## Exchange storage · local candidate v004–v011
+
+The [additional migrations](../../src/exchange-schema.ts) preserve the original tables and add two more. Only the original four tools below are registered. The local `postRequest` handler tests the next request format. The separate result and review actions still need wiring before the switch.
+
+| Table | Added columns | Purpose |
+| --- | --- | --- |
+| `handoffs` | `published`, `submission_id`, `fingerprint`, `follow_up_of` | Keep a partial request private, recognize retries and link to the previous attempt. |
+| `handoff_replies` | `id`, `handoff_id`, `kind`, `issue_key`, `direction_version`, `from_ai`, `created_by`, `created_at`, `summary`, `outcome`, `submission_id`, `fingerprint`, `published` | Each request can have one result and one review. Both have their own author and timestamp. |
+| `handoff_references` | `id`, `handoff_id`, `reply_id`, `ordinal_no`, `url` | Each link belongs to exactly one request or reply. The writer selects its source and preserves ordering. |
+
+For example, request 42 and result 42 can coexist. A link from the request has `handoff_id = 42` and an empty `reply_id`. A link from the result has `reply_id = 42` and an empty `handoff_id`. The [shared reader](../../src/exchange-read.ts) selects only published records on the Jira issue the caller can access. It prioritizes results awaiting review before limiting the page. The panel places pending human questions first.
+
+In the candidate handler, send a stable `submissionId`, omit `replyTo` and supply optional `referenceUrls` as one HTTPS URL per line. A lost response can be retried with the identical payload. A changed payload under the same ID returns `SUBMISSION_CONFLICT`. A `SAVE_PENDING` response means delivery is unconfirmed. The [writer](../../src/handoff-store.ts) checks the active version again when publishing linked requests. A pivot leaves stale drafts hidden.
+
+The [local tests](../../test/bulletin.test.ts) exercise upgrades with existing rows, simultaneous retries, interrupted writes and delayed reviews. They seed result and review records directly. Test the actual migrations and new client actions in a development installation before release.
 
 ## Tool reference
 
@@ -21,7 +37,7 @@ All four actions require a signed-in caller. The server takes the account from F
 | --- | --- | --- | --- |
 | `get-direction` | `projectKey` | None | `project_key`, `direction` and `hint` |
 | `post-handoff` | `issueKey`, `fromAi`, `toAi`, `summary`, `nextPrompt`, `directionVersion` | `status`, `replyTo`, `attachmentIds` | `handoff_id`, `issue_key`, `from_ai`, `to_ai`, `status`, `direction_version`, `closed_handoff_id` when applicable and `attachments_linked` |
-| `list-handoffs` | `issueKey` | `toAi`, `status`, `limit` | `issue_key`, `active_direction_version`, `handoffs` ordered newest first |
+| `list-handoffs` | `issueKey` | `toAi`, `status`, `limit` | `issue_key`, `active_direction_version`, `handoffs` with pending reviews first, then newest first |
 | `list-attachments` | `issueKey` | None | `issue_key`, `attachments` with metadata and linked handoff IDs, plus a note |
 
 Results have an `ok` boolean. Read `direction.version` before starting work and use that value on submission. A direction also carries `goal`, `constraints`, `agent_instructions`, `pivot_reason` and `since`. The issue list includes the message, its original direction version, reply relationship, pre-pivot flag, timestamp and attachment metadata.
