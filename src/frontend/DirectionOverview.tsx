@@ -23,9 +23,10 @@ import {
   xcss,
 } from '@forge/react';
 import type { Direction, HandoffStatus, PanelHandoff } from '../contracts';
+import { HandoffReplies, formatParty, formatReviewOutcome } from './HandoffReplies';
 import { InlineReferenceText, ReferenceLinkList } from './ReferenceLinks';
 
-// Extends PanelHandoff with optional CG-13 references until contracts.ts adds the field.
+// Extends PanelHandoff with optional legacy CG-13 references alongside contract referenceUrls.
 export type OverviewHandoff = PanelHandoff & {
   references?: readonly string[];
 };
@@ -47,15 +48,6 @@ const STATUS_APPEARANCE: Record<HandoffStatus, 'inprogress' | 'removed' | 'succe
   open: 'inprogress',
   blocked: 'removed',
   done: 'success',
-};
-
-// Display-friendly names for known Bulletin Protocol participant labels.
-// Any unexpected label falls back safely to its raw value.
-const PARTY_LABELS: Record<string, string> = {
-  claude: 'Claude',
-  chatgpt: 'ChatGPT',
-  gemini: 'Gemini',
-  human: 'Developer',
 };
 
 // Reusable xcss styles built exclusively with Atlassian Design System tokens
@@ -105,6 +97,15 @@ const blockedCardStyle = xcss({
   padding: 'space.150',
 });
 
+const attentionBoxStyle = xcss({
+  backgroundColor: 'color.background.warning',
+  borderColor: 'color.border.warning',
+  borderStyle: 'solid',
+  borderWidth: 'border.width',
+  borderRadius: 'border.radius',
+  padding: 'space.100',
+});
+
 // Helper: return trimmed text when non-empty, or null so optional fields stay hidden when blank.
 function nonEmpty(value: string | null | undefined): string | null {
   if (typeof value !== 'string') return null;
@@ -112,10 +113,40 @@ function nonEmpty(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-// Helper: turn wire-format party keys (e.g. "chatgpt") into readable names.
-function formatParty(party: string): string {
-  const normalized = party.trim().toLowerCase();
-  return PARTY_LABELS[normalized] ?? party;
+// Helper: accept only positive integer IDs for optional linked handoff numbers.
+function validPositiveInt(value: number | null | undefined): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+// Helper: accept only positive finite priority weights so blank or invalid values stay hidden.
+function validWeight(value: number | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+// Helper: combine contract referenceUrls with legacy references; ReferenceLinkList validates
+// and deduplicates them while preserving link order and exact fragments.
+function collectRequestReferences(handoff: OverviewHandoff): readonly string[] | undefined {
+  const urls = handoff.referenceUrls;
+  const legacy = handoff.references;
+  if (!urls?.length && !legacy?.length) return undefined;
+  if (!legacy?.length) return urls;
+  if (!urls?.length) return legacy;
+  return [...urls, ...legacy];
+}
+
+// Helper: build read-only guidance for lead alert or paused reassignment states.
+// Mutation controls stay absent until backed by a server-verified resolver.
+function attentionNotice(alertLead: boolean, awaitingReassignment: boolean): string | null {
+  if (alertLead && awaitingReassignment) {
+    return 'Alert for project lead: earlier attempts did not resolve this handoff and no eligible next agent is available. Work is paused until the lead reassigns it.';
+  }
+  if (awaitingReassignment) {
+    return 'Paused: no eligible next agent is available. Waiting for the project lead to reassign this handoff.';
+  }
+  if (alertLead) {
+    return 'Alert for project lead: earlier attempts did not resolve this handoff. Review progress or intervene if needed.';
+  }
+  return null;
 }
 
 // Helper: check whether a handoff is a Decision Request awaiting human judgement (CG-12 / BR-06).
@@ -135,7 +166,8 @@ function DirectionField({ label, value }: { label: string; value: string }) {
   );
 }
 
-// Renders a single handoff card in the issue timeline.
+// Renders a single handoff card in the issue timeline, with any separate result and
+// final review blocks attached directly underneath.
 function HandoffCard({ handoff, hasResult, onAnswer }: {
   handoff: OverviewHandoff;
   hasResult: boolean;
@@ -144,76 +176,120 @@ function HandoffCard({ handoff, hasResult, onAnswer }: {
   const needsHumanDecision = isHumanDecisionRequest(handoff);
   const historicalGoal = handoff.prePivot ? nonEmpty(handoff.directionGoal) : null;
   const createdAt = nonEmpty(handoff.createdAt);
-  // An open reply is a message for the sender. Distinguish it from a new
-  // assignment while keeping completed and blocked states visible.
-  const isOpenReply = handoff.status === 'open' && handoff.replyTo != null;
-  const awaitingReview = handoff.status === 'open' && handoff.replyTo == null && hasResult;
+  const isClosed = handoff.status === 'done' || handoff.review != null;
+  const reviewOutcome = formatReviewOutcome(handoff.review?.outcome);
+  // An open legacy reply is a message for the sender. Distinguish it from a new
+  // assignment while keeping completed, reviewed, and blocked states visible.
+  const isOpenReply = handoff.status === 'open' && handoff.replyTo != null && handoff.review == null;
+  const awaitingReview =
+    !isClosed &&
+    !needsHumanDecision &&
+    (handoff.awaitingReview ??
+      (handoff.status === 'open' && handoff.replyTo == null && (handoff.result != null || hasResult)));
+  const followUpOf = validPositiveInt(handoff.followUpOf);
+  const handoffWeight = validWeight(handoff.handoffWeight);
+  const issueWeight = validWeight(handoff.issueWeight);
+  const alertLead = handoff.alertLead === true;
+  const awaitingReassignment = handoff.awaitingReassignment === true;
+  const notice = attentionNotice(alertLead, awaitingReassignment);
+  const requestReferences = collectRequestReferences(handoff);
 
-  // Pick a card surface that reflects priority: blocked first, then pre-pivot history, then current.
+  const statusAppearance = isClosed ? 'success' : (STATUS_APPEARANCE[handoff.status] ?? 'default');
+  const statusLabel =
+    handoff.review != null ? 'Closed' : awaitingReview ? 'Awaiting review' : handoff.status;
+
+  // Pick a card surface that reflects priority: blocked or active lead attention first,
+  // then pre-pivot history, then standard current cards.
   const cardStyle =
-    handoff.status === 'blocked'
+    handoff.status === 'blocked' || (!isClosed && (alertLead || awaitingReassignment))
       ? blockedCardStyle
       : handoff.prePivot
         ? prePivotCardStyle
         : handoffCardStyle;
 
   return (
-    <Box xcss={cardStyle} testId={`handoff-card-${handoff.id}`}>
-      <Stack space="space.100">
-        {/* Card header: status, sender/recipient route, direction version state, and timestamp */}
-        <Inline spread="space-between" alignBlock="center" shouldWrap space="space.100">
-          <Inline space="space.100" alignBlock="center" shouldWrap>
-            {!isOpenReply && (
-              <Lozenge appearance={STATUS_APPEARANCE[handoff.status] ?? 'default'}>
-                {awaitingReview ? 'Awaiting review' : handoff.status}
-              </Lozenge>
-            )}
-            {handoff.replyTo != null && <Lozenge appearance="default">Reply to #{handoff.replyTo}</Lozenge>}
-            <Text weight="bold">
-              #{handoff.id} {formatParty(handoff.fromAi)} to {formatParty(handoff.toAi)}
-            </Text>
-            {needsHumanDecision && <Lozenge appearance="warning">Needs decision</Lozenge>}
-            {handoff.prePivot ? (
-              <Lozenge appearance="moved">Pre-pivot v{handoff.directionVersion}</Lozenge>
-            ) : (
-              <Lozenge appearance="default">v{handoff.directionVersion}</Lozenge>
+    <Stack space="space.075" testId={`handoff-thread-${handoff.id}`}>
+      <Box xcss={cardStyle} testId={`handoff-card-${handoff.id}`}>
+        <Stack space="space.100">
+          {/* Card header: status, review outcome, links, route, alerts, weights, version, and date */}
+          <Inline spread="space-between" alignBlock="center" shouldWrap space="space.100">
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              {!isOpenReply && <Lozenge appearance={statusAppearance}>{statusLabel}</Lozenge>}
+              {handoff.review != null && reviewOutcome && handoff.review.outcome !== 'close' && (
+                <Lozenge appearance={reviewOutcome.appearance}>{reviewOutcome.label}</Lozenge>
+              )}
+              {handoff.replyTo != null && (
+                <Lozenge appearance="default">Reply to #{handoff.replyTo}</Lozenge>
+              )}
+              {followUpOf != null && (
+                <Lozenge appearance="default">Follow-up of #{followUpOf}</Lozenge>
+              )}
+              <Text weight="bold">
+                #{handoff.id} {formatParty(handoff.fromAi)} to {formatParty(handoff.toAi)}
+              </Text>
+              {needsHumanDecision && <Lozenge appearance="warning">Needs decision</Lozenge>}
+              {alertLead && <Lozenge appearance="removed">Lead alert</Lozenge>}
+              {awaitingReassignment && (
+                <Lozenge appearance="moved">Paused: awaiting reassignment</Lozenge>
+              )}
+              {handoffWeight != null && (
+                <Lozenge appearance="default">Handoff priority {handoffWeight}</Lozenge>
+              )}
+              {issueWeight != null && (
+                <Lozenge appearance="default">Issue priority {issueWeight}</Lozenge>
+              )}
+              {handoff.prePivot ? (
+                <Lozenge appearance="moved">Pre-pivot v{handoff.directionVersion}</Lozenge>
+              ) : (
+                <Lozenge appearance="default">v{handoff.directionVersion}</Lozenge>
+              )}
+            </Inline>
+            {createdAt && (
+              <Text size="small" color="color.text.subtle">
+                {createdAt}
+              </Text>
             )}
           </Inline>
-          {createdAt && (
+
+          {/* Main brief summary written by the sending agent or developer (with inline HTTPS fallback) */}
+          <InlineReferenceText text={handoff.summary} />
+
+          {/* Next step or blocking question for the intended recipient */}
+          <Stack space="space.025">
+            <Text size="small" weight="semibold" color="color.text.subtle">
+              {needsHumanDecision ? 'Question for developer' : 'Next step'}
+            </Text>
+            <InlineReferenceText text={handoff.nextPrompt} />
+          </Stack>
+
+          {/* Dedicated CG-13 reference links attached to this request (hidden cleanly when empty) */}
+          <ReferenceLinkList references={requestReferences} handoffId={handoff.id} />
+
+          {/* Read-only lead alert or paused reassignment note (never renders fake action buttons) */}
+          {notice && (
+            <Box xcss={attentionBoxStyle} testId={`handoff-attention-${handoff.id}`}>
+              <Text size="small">{notice}</Text>
+            </Box>
+          )}
+
+          {needsHumanDecision && onAnswer && (
+            <Button testId={`answer-${handoff.id}`} onClick={() => onAnswer(handoff)}>
+              Answer question
+            </Button>
+          )}
+
+          {/* Preserve context for pre-pivot handoffs by showing the earlier goal they worked under */}
+          {historicalGoal && (
             <Text size="small" color="color.text.subtle">
-              {createdAt}
+              Written under v{handoff.directionVersion} goal: {historicalGoal}
             </Text>
           )}
-        </Inline>
-
-        {/* Main brief summary written by the sending agent or developer (with separable inline HTTPS fallback) */}
-        <InlineReferenceText text={handoff.summary} />
-
-        {/* Next step or blocking question for the intended recipient */}
-        <Stack space="space.025">
-          <Text size="small" weight="semibold" color="color.text.subtle">
-            {needsHumanDecision ? 'Question for developer' : 'Next step'}
-          </Text>
-          <InlineReferenceText text={handoff.nextPrompt} />
         </Stack>
+      </Box>
 
-        {/* Dedicated CG-13 reference links when present (hidden cleanly when empty) */}
-        <ReferenceLinkList references={handoff.references} handoffId={handoff.id} />
-
-        {needsHumanDecision && onAnswer && (
-          <Button testId={`answer-${handoff.id}`} onClick={() => onAnswer(handoff)}>
-            Answer question
-          </Button>
-        )}
-
-        {/* Preserve context for pre-pivot handoffs by showing the earlier goal they worked under */}
-        {historicalGoal && (
-          <Text size="small" color="color.text.subtle">
-            Written under v{handoff.directionVersion} goal: {historicalGoal}
-          </Text>
-        )}
-      </Stack>
-    </Box>
+      {/* Separate result and final review contributions attached below the original request card */}
+      <HandoffReplies handoffId={handoff.id} result={handoff.result} review={handoff.review} />
+    </Stack>
   );
 }
 
