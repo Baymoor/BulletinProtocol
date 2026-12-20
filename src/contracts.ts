@@ -11,6 +11,21 @@ export interface Direction {
   since: string | null;
 }
 
+export type ReviewOutcome = 'accept' | 'follow_up' | 'close';
+
+// A separate result or final review contribution attached to a parent handoff.
+// Stored in its own table so each contribution keeps its own ID, author, timestamp,
+// direction version, and validated reference links.
+export interface PanelReply {
+  id: number;
+  fromAi: string;
+  createdAt: string;
+  directionVersion: number;
+  summary: string;
+  referenceUrls: string[];
+  outcome?: ReviewOutcome;
+}
+
 export interface PanelHandoff {
   id: number;
   // An older panel payload may omit this. The resolver checks the linked
@@ -25,6 +40,17 @@ export interface PanelHandoff {
   directionGoal: string | null;
   prePivot: boolean;
   createdAt: string;
+  // Optional enriched fields supplied by newer issue panel reads. Older payloads
+  // may omit every field below without breaking the panel.
+  referenceUrls?: string[];
+  result?: PanelReply;
+  review?: PanelReply;
+  followUpOf?: number | null;
+  awaitingReview?: boolean;
+  alertLead?: boolean;
+  awaitingReassignment?: boolean;
+  issueWeight?: number;
+  handoffWeight?: number;
 }
 
 // canSteer tells the panel whether to offer the "Set direction" or "Change
