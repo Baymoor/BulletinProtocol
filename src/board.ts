@@ -4,6 +4,7 @@ import { sql } from '@forge/sql';
 import { ISSUE_KEY, requireProject } from './access';
 import type { BoardData, BoardItem } from './contracts';
 import { logOperationFailure } from './operation-error';
+import { HAS_LEAD_ANSWER } from './exchange-read';
 
 type IssueTitle = { key: string; fields?: { project?: { key?: string }; summary?: string } };
 interface Totals {
@@ -45,8 +46,9 @@ async function summarize(projectKey: string, titles: Map<string, string>): Promi
   // reopen a completed card. A saved review wins over a stale cached status.
   const result = await sql.prepare<Totals>(
     `SELECT h.issue_key, COUNT(*) AS total,
-        SUM(CASE WHEN v.id IS NOT NULL OR h.status = 'done' THEN 1 ELSE 0 END) AS completed,
-        SUM(CASE WHEN v.id IS NULL AND h.status = 'blocked' AND h.to_ai = 'human' THEN 1 ELSE 0 END) AS decisions,
+        SUM(CASE WHEN v.id IS NOT NULL OR h.status = 'done' OR (${HAS_LEAD_ANSWER}) THEN 1 ELSE 0 END) AS completed,
+        SUM(CASE WHEN v.id IS NULL AND h.status = 'blocked' AND h.to_ai = 'human'
+          AND NOT (${HAS_LEAD_ANSWER}) THEN 1 ELSE 0 END) AS decisions,
         SUM(CASE WHEN v.outcome = 'follow_up' AND v.next_agent IS NULL AND v.alert_lead = 1 THEN 1 ELSE 0 END) AS unresolved,
         SUM(CASE WHEN v.id IS NULL AND h.status = 'open' AND h.to_ai = 'unassigned' THEN 1 ELSE 0 END) AS unassigned
        FROM handoffs h

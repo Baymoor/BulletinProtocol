@@ -4,7 +4,7 @@ import { makeResolver, type Request } from '@forge/resolver';
 import { requireProject } from './access';
 import { activeDirection, changeDirection, readDirection } from './direction';
 import { getBoard } from './board';
-import { answerIssueQuestion, loadIssue } from './issue-data';
+import { answerIssueQuestion, changeIssueImpact, loadIssue } from './issue-data';
 import type { BoardDecisionInput, ProjectData, ProjectResolvers, SaveDirectionInput } from './contracts';
 
 async function getProjectData({ context, payload }: Request<{ earlierVersion?: number }>): Promise<ProjectData> {
@@ -54,6 +54,7 @@ function boardCaller({ context, payload }: Request<{ issueKey: string }>) {
 export const handler = makeResolver<ProjectResolvers>({
   getProjectData, saveProjectDirection, getBoard,
   getBoardItem: request => loadIssue(boardCaller(request)),
+  changeBoardImpact: request => changeIssueImpact(boardCaller(request), request.payload),
   answerBoardDecision: (request: Request<BoardDecisionInput>) =>
     answerIssueQuestion(boardCaller(request), request.payload),
 });

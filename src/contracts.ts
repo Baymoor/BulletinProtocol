@@ -56,6 +56,8 @@ export interface PanelHandoff {
   alertLead?: boolean;
   unresolved?: boolean;
   awaitingReassignment?: boolean;
+  // Only present for a question that still needs a decision.
+  impact?: { blocksAll: boolean; overridden: boolean; reasonGiven: boolean };
   issueWeight?: number;
   handoffWeight?: number;
 }
@@ -111,9 +113,17 @@ export type DecisionResult =
   | { ok: true; handoff_id: number }
   | { ok: false; error: string; message: string; direction?: Direction };
 
+export type ImpactInput = {
+  handoffId: number;
+  directionVersion: number;
+  blocksAll: boolean;
+};
+export type ImpactResult = { ok: true } | { ok: false; error: string; message: string };
+
 export type PanelResolvers = {
   getPanelData: () => PanelData;
   answerDecision: (input: DecisionInput) => DecisionResult;
+  changeDecisionImpact: (input: ImpactInput) => ImpactResult;
   saveDirection: (input: SaveDirectionInput) => SaveDirectionResult;
 };
 
@@ -141,6 +151,7 @@ export type ProjectResolvers = {
   getBoard: () => BoardData;
   getBoardItem: (input: { issueKey: string }) => PanelData;
   answerBoardDecision: (input: BoardDecisionInput) => DecisionResult;
+  changeBoardImpact: (input: ImpactInput & { issueKey: string }) => ImpactResult;
   getProjectData: (input: { earlierVersion?: number }) => ProjectData;
   saveProjectDirection: (input: SaveDirectionInput) => SaveDirectionResult;
 };

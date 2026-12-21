@@ -113,7 +113,8 @@ modules:
           type: string
           required: false
           description: "open (default) or blocked. Use blocked when a human decision is
-            needed."
+            needed. If every remaining task on the issue depends on the answer, start
+            summary with [BLOCKS_ALL] and the reason."
         submissionId:
           title: Submission ID
           type: string

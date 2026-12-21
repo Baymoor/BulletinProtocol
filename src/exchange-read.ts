@@ -2,6 +2,13 @@ import { sql } from '@forge/sql';
 import type { HandoffStatus } from './contracts';
 import { validateHttpsReference } from './references';
 
+// A lead's answer is durable before the parent status is updated. Use the
+// same rule on the board, the issue panel and MCP if the second write fails.
+// The outer handoff is always aliased as h. No user text enters this SQL.
+export const HAS_LEAD_ANSWER = `h.status = 'blocked' AND h.to_ai = 'human' AND EXISTS (
+  SELECT 1 FROM handoffs a WHERE a.parent_id = h.id AND a.issue_key = h.issue_key
+    AND a.project_key = h.project_key AND a.from_ai = 'human' AND a.published = 1)`;
+
 interface Message {
   id: number;
   direction_version: number;
@@ -78,7 +85,7 @@ export async function readExchanges(
   const params = [issueKey, projectKey];
   // The review is the durable decision. An interrupted update of the
   // handoff's cached status must not reopen an already reviewed request.
-  const status = "CASE WHEN v.id IS NOT NULL THEN 'done' ELSE h.status END";
+  const status = `CASE WHEN v.id IS NOT NULL OR (${HAS_LEAD_ANSWER}) THEN 'done' ELSE h.status END`;
   const stopped = "v.outcome = 'follow_up' AND v.next_agent IS NULL AND v.alert_lead = 1";
   // An older installation can have a reply in handoffs while its original
   // request is still open. Check the entire issue, even when that child
@@ -100,7 +107,7 @@ export async function readExchanges(
     params.push(options.status);
   }
   const questionsFirst = options.panel
-    ? "CASE WHEN h.status = 'blocked' AND h.to_ai = 'human' OR h.to_ai = 'unassigned' THEN 0 ELSE 1 END, "
+    ? `CASE WHEN (${status}) = 'blocked' AND h.to_ai = 'human' OR h.to_ai = 'unassigned' THEN 0 ELSE 1 END, `
     : '';
   const page = await sql.prepare<IssueRow>(
     `SELECT h.id, p.id AS parent_id, f.id AS follow_up_of, h.from_ai, h.to_ai,

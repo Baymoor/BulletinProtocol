@@ -97,7 +97,7 @@ let bridgeCalls: Promise<unknown>[];
 // finishes its work, but the panel only sees a failed call.
 let loseResponseTo: string | undefined;
 function invoke(functionKey: string, payload?: unknown) {
-  const projectCall = ['getProjectData', 'getBoard', 'getBoardItem', 'answerBoardDecision'].includes(functionKey);
+  const projectCall = ['getProjectData', 'getBoard', 'getBoardItem', 'answerBoardDecision', 'changeBoardImpact'].includes(functionKey);
   let call = projectCall ? onProject(functionKey, payload) : handler({
     call: { functionKey, payload },
     context: { extension: { issue: { key: 'CG-8' }, project: { key: 'CG' } } },
@@ -194,7 +194,7 @@ const candidatePanel = async () => {
 
 test('Upgrade: run the additive migrations over populated v003 tables without hiding older history', async () => {
   assert.deepEqual(migrations.map(step => step.name.slice(0, 4)),
-    Array.from({ length: 16 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
+    Array.from({ length: 17 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
   database.close();
   database = new DatabaseSync(':memory:');
   applyMigrations(0, 3);
@@ -844,6 +844,9 @@ test('CG-12: an answer stored without closing its question is finished by the ne
   assert.deepEqual(interrupted.map(row => [row.status, row.parent_id]), [['blocked', null], ['open', id]]);
 
   // Someone who is not the lead cannot finish the save for the lead.
+  const [card] = await boardCards();
+  assert.deepEqual([card.decisions, card.completed, card.lane], [0, 1, 'completed']);
+  assert.equal((await panelRows()).canAnswer, false);
   assert.equal((await submitDecision(id, {}, colleague)).error, 'ACCESS_DENIED');
   assert.deepEqual(storedHandoffs(), interrupted);
 
@@ -1311,6 +1314,68 @@ test('Board: only a confirmed competing answer may close a question after an ins
   assert.deepEqual(storedHandoffs().map(row => row.status), ['done', 'open']);
   assert.equal(storedHandoffs()[1].summary, 'First');
   assert.equal((await boardCards())[0].lane, 'completed');
+});
+
+test('Board and issue panel: change the impact, keep the question and show agents the latest assessment', async () => {
+  const original = '[BLOCKS_ALL] Both notes depend on the instrument.';
+  const request = await postHandoff({ ...handoff, status: 'blocked', toAi: 'human', summary: original }, colleague);
+  assert.ok(request.ok);
+  const id = request.handoff_id;
+  const another = await askHuman();
+  const board = await openPanel(projectElement);
+  try {
+    await board.click('open-board');
+    await board.click('expand-CG-8');
+    assert.match(textOf(board.shown('impact-' + id)[0]), /Pause all work/);
+    await board.click('impact-toggle-' + id);
+    assert.match(textOf(board.shown('impact-' + id)[0]), /Only dependent work.*project lead changed/);
+    assert.equal(board.shown('answer-' + id).length, 1);
+    assert.equal((await boardCards())[0].decisions, 2);
+    const read = await listHandoffs({ ...issue, status: 'open' }, colleague);
+    assert.ok(read.ok);
+    assert.match(read.decision_hint ?? '', /can continue/);
+    assert.equal(storedHandoffs()[0].summary, original);
+  } finally { await board.close(); }
+  const ui = await openPanel();
+  try {
+    await ui.click('impact-toggle-' + another);
+    const read = await listHandoffs({ ...issue, status: 'all' }, colleague);
+    assert.ok(read.ok);
+    assert.match(read.decision_hint ?? '', /Pause other work/);
+    assert.ok((await boardAnswer(another)).ok);
+    await ui.click('direction-refresh-button');
+    assert.equal(ui.shown('impact-toggle-' + another).length, 0);
+    assert.equal(ui.shown('impact-toggle-' + id).length, 1);
+  } finally { await ui.close(); }
+});
+
+test('Board impact rejects forged permissions, wrong issue, bad input, stale version and lost access', async () => {
+  const handoffId = await askHuman();
+  const change = (extra = {}, user = actor) => onProject('changeBoardImpact', {
+    ...issue, handoffId, directionVersion: 0, blocksAll: true, ...extra,
+  }, user) as Promise<{ ok: boolean; error?: string }>;
+  assert.equal((await change({ accountId: 'alice', canAnswer: true }, colleague)).error, 'ACCESS_DENIED');
+  assert.equal((await change({ issueKey: 'EIA-1', projectKey: 'EIA' })).error, 'ACCESS_DENIED');
+  assert.equal((await change({ issueKey: 'CG-9' })).error, 'UNKNOWN_HANDOFF');
+  assert.equal((await change({ blocksAll: 'true' })).error, 'INVALID_INPUT');
+  setDirection(1);
+  assert.equal((await change()).error, 'STALE_DIRECTION');
+  deniedIssue = 'CG-8';
+  assert.equal((await change({ directionVersion: 1 })).error, 'ACCESS_DENIED');
+  assert.equal(database.prepare('SELECT * FROM decision_impacts').all().length, 0);
+});
+
+test('Issue impact: before v017 a failure keeps the original question visible and answerable', async () => {
+  const id = await askHuman();
+  database.exec('DROP TABLE decision_impacts');
+  const ui = await openPanel();
+  try {
+    await ui.click('impact-toggle-' + id);
+    assert.match(textOf(ui.shown('impact-error')[0]), /database is still being set up/);
+    assert.equal(ui.shown('answer-' + id).length, 1);
+    assert.match(textOf(ui.shown('impact-' + id)[0]), /Only dependent work/);
+    assert.equal(storedHandoffs().length, 1);
+  } finally { await ui.close(); }
 });
 
 test('Board UI: a pivot preserves an unsaved decision and revoking issue access hides the draft', async () => {

@@ -2,6 +2,8 @@
 
 A Jira app for developers working with several AI agents. The project lead publishes a direction in Jira. One agent can leave its work and a next step on an issue. Another can retrieve both through Atlassian MCP, even when the agents use different providers.
 
+Start with the [installation and agent setup guide](docs/agent-setup-guide.md). It covers site permissions, the remote MCP address and a read-only check.
+
 ![An agent starts under v1. The lead changes the goal. Bulletin refuses a stale write and returns v2. The revised handoff reaches the next agent.](docs/architecture/pivot.svg)
 
 ## Try a handoff
@@ -32,7 +34,7 @@ A direction applies to the whole project. For a pivot test, use a project set as
 With Node.js 24 and npm, run the following in the project root.
 
 ```sh
-npm ci
+npm ci --ignore-scripts
 npm run check
 ```
 

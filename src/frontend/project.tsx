@@ -6,6 +6,7 @@ import DirectionEditor from './DirectionEditor';
 import { DirectionSummary } from './DirectionOverview';
 import { projectContext } from '../project-context';
 import BulletinBoard from './BulletinBoard';
+import AgentSetup from './AgentSetup';
 
 const invoke = makeInvoke<ProjectResolvers>();
 const historyStyle = xcss({
@@ -114,6 +115,7 @@ function ProjectPage() {
           )}
         </Stack>
       )}
+      <AgentSetup projectKey={projectKey} direction={direction} canSteer={canSteer} />
       {direction.version > 1 && (
         <Stack space="space.150">
           <Inline alignBlock="center" spread="space-between" shouldWrap space="space.100">
