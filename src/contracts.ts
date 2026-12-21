@@ -12,6 +12,8 @@ export interface Direction {
   taste?: string | null;
   pivot_reason: string | null;
   since: string | null;
+  // Only field names cross the bridge. The previous text stays in history.
+  changed_fields?: string[];
 }
 
 export type ReviewOutcome = 'accept' | 'follow_up' | 'close';

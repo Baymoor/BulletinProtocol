@@ -15,6 +15,8 @@ Trace one row in the middle table. If it says `DEMO-1` and version 2, match its 
 
 ## Project Context · v015 and v016
 
+The **Steering** section is computed from the active publication and its predecessor in the same project. It gives the action, publication time, names of changed fields and the version to submit. A pivot includes the lead's reason. The optional `direction.changed_fields` lists names only when the two consecutive versions are available. Earlier values stay in history. Publishing through either Jira editor updates the next MCP read. Drafts and individual handoff answers do not change Project Context.
+
 The project lead publishes one goal with optional constraints, agent instructions, **Project success** and **Taste**. Project success describes evidence an agent can collect. Taste records what a person should try before approving the work. For a report, the totals might need to match the source data while a reader checks whether the chart makes sense. A checklist records expectations. It cannot certify that anyone performed the review.
 
 The two [additive migrations](../../src/schema.ts) add nullable `project_success` and `taste` columns to each direction. Each accepts up to 2,000 characters after trimming. Existing rows keep their versions. An older client that omits either field preserves its active value. Sending an empty string clears that field on the new version. A save containing new text must wait for both columns to exist.

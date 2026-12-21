@@ -22,22 +22,33 @@ interface DirectionRow {
 }
 
 // Only call after verifying access to the project or its Jira issue. Read
-// one version at a time so opening a tab never downloads the whole history.
+// the requested version and its predecessor together, so a concurrent pivot
+// cannot mix the latest goal with another version's change summary.
 export async function readDirection(projectKey: string, version?: number): Promise<Direction | null> {
   // A minor deploy can run before the hourly migration adds both columns.
-  // Read one row and explicitly allow-list the public fields below. Never
+  // Explicitly allow-list the public fields below. Never
   // return the SQL row itself, which also includes the author's account ID.
   const result = await sql.prepare<DirectionRow>(
     `SELECT *
        FROM directions
-      WHERE project_key = ?${version === undefined ? '' : ' AND version = ?'}
+      WHERE project_key = ?${version === undefined ? '' : ' AND version <= ?'}
       ORDER BY version DESC
-      LIMIT 1`
+      LIMIT 2`
   ).bindParams(projectKey, ...(version === undefined ? [] : [version])).execute();
-  const row = result.rows[0];
-  if (!row) return null;
+  const [row, previous] = result.rows;
+  if (!row || (version !== undefined && Number(row.version) !== version)) return null;
+  const changed: string[] = [];
+  const canCompare = previous && Number(previous.version) + 1 === Number(row.version);
+  if (canCompare) {
+    if (previous.goal !== row.goal) changed.push('Project goal');
+    if (previous.constraints_text !== row.constraints_text) changed.push('Constraints');
+    if (previous.agent_instructions !== row.agent_instructions) changed.push('Agent instructions');
+    if (previous.project_success !== row.project_success) changed.push('Project success');
+    if (previous.taste !== row.taste) changed.push('Taste');
+  }
   return {
     version: Number(row.version),
+    ...(canCompare ? { changed_fields: changed } : {}),
     goal: row.goal,
     constraints: row.constraints_text,
     agent_instructions: row.agent_instructions,

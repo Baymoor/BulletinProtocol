@@ -248,7 +248,10 @@ test('CG-9: only published text reaches the same versioned Markdown in Jira and 
     assert.equal(ui.control('project-context').isReadOnly, true);
     assert.match(md, /^# Project Context · CG · v1\n/);
     assert.match(md, /> A useful report\n>\n> ## Notes/);
-    assert.deepEqual(md.match(/^## .+$/gm), ['## Project goal', '## Constraints',
+    assert.match(md, /Initial direction published as v1/);
+    assert.ok(seen.direction.since && md.includes('Published at ' + seen.direction.since));
+    assert.match(md, /directionVersion: 1/);
+    assert.deepEqual(md.match(/^## .+$/gm), ['## Steering', '## Project goal', '## Constraints',
       '## Agent instructions', '## Project success', '## Taste']);
     for (const line of ['One page', 'Check the source', 'All totals match', 'Read it on a phone']) {
       assert.ok(md.includes('> ' + line));
@@ -280,6 +283,11 @@ test('CG-9: the same starter prompt retrieves the lead’s revised context witho
     const after = await retrieve();
     assert.ok(after.ok && after.project_context);
     assert.match(after.project_context, /CG · v2/);
+    assert.match(after.project_context, /Direction changed from v1 to v2/);
+    assert.match(after.project_context, /directionVersion: 2/);
+    assert.match(after.project_context, /> Shorter review/);
+    assert.deepEqual(after.direction.changed_fields, ['Project goal', 'Project success', 'Taste']);
+    assert.match(after.project_context, /Updated fields — Project goal, Project success, Taste/);
     assert.match(after.project_context, /> One page/);
     assert.match(after.project_context, /> Check legibility/);
     assert.doesNotMatch(after.project_context, /Unrelated|Three pages|First review/);
