@@ -192,6 +192,9 @@ test('AgentSetup helpers: derive v0/published snapshots, read-only prompt, and s
   assert.ok(validWritePrompt);
   assert.match(validWritePrompt, /EIA-12/);
   assert.match(validWritePrompt, /post-handoff/);
+  assert.match(validWritePrompt, /both fromAi and toAi/);
+  assert.match(validWritePrompt, new RegExp('directionVersion ' + PUBLISHED_DIRECTION.version));
+  assert.match(validWritePrompt, /Stop if it fails/);
   assert.match(validWritePrompt, /setup-check-eia-2/);
   assert.match(validWritePrompt, /Do not include secrets/);
 });
@@ -281,7 +284,7 @@ test('AgentSetup UI: adding a second agent reuses read-only verification without
 
     // Expanding the optional test handoff confirms a fresh marker was prepared for Agent 2.
     await ui.click('agent-setup-advanced-toggle');
-    assert.equal(ui.byId('agent-setup-test-marker').props.value, 'setup-check-eia-2');
+    assert.match(ui.byId('agent-setup-test-marker').props.value, /^setup-check-eia-2-.+/);
   } finally {
     await ui.unmount();
   }

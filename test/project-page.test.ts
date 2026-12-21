@@ -201,6 +201,31 @@ async function openPage() {
   };
 }
 
+test('CG-11: project setup reopens without writes and uses a different test ID after a remount', async () => {
+  const ui = await openPage();
+  let marker: string;
+  try {
+    const { app } = parse(readFileSync('manifest.yml', 'utf8'));
+    assert.equal(ui.control('agent-setup-url').value, 'https://mcp.atlassian.com/forge/' + app.id.split('/').pop());
+    assert.equal(ui.control('agent-setup-url').isReadOnly, true);
+    assert.match(ui.control('agent-setup-read-prompt').value, /projectKey "CG"/);
+    assert.equal(ui.count('agent-setup-write-prompt'), 0);
+    await ui.click('agent-setup-dismiss');
+    assert.equal(ui.count('agent-setup'), 0);
+    await ui.click('agent-setup-open');
+    await ui.click('agent-setup-advanced-toggle');
+    marker = ui.control('agent-setup-test-marker').value;
+    await ui.click('direction-refresh-button');
+    assert.equal(ui.control('agent-setup-test-marker').value, marker);
+    assert.equal(ui.count('direction-unset-state'), 1);
+  } finally { await ui.close(); }
+  const reopened = await openPage();
+  try {
+    await reopened.click('agent-setup-advanced-toggle');
+    assert.notEqual(reopened.control('agent-setup-test-marker').value, marker);
+  } finally { await reopened.close(); }
+});
+
 test('CG-11: an empty tab can publish v1, refresh and show the same goal as MCP', async () => {
   const ui = await openPage();
   try {

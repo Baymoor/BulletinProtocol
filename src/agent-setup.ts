@@ -176,9 +176,10 @@ export function buildTestHandoffPrompt(
   const snapshot = expectedDirectionSnapshot(projectKey, direction);
   return [
     `Optional write test for approved Jira test issue ${issueCheck.issueKey} (project ${snapshot.projectKey}).`,
-    `1. Call Bulletin Protocol's get-direction for "${snapshot.projectKey}" first to read the active directionVersion.`,
-    `2. Call post-handoff once on issueKey "${issueCheck.issueKey}" with submissionId "${markerCheck.marker}", status "open", your own agent label as fromAi, and a short summary and nextPrompt that include "${markerCheck.marker}" as an onboarding test.`,
-    '3. Do not include secrets, tokens, or credentials. Do not post to any other issue.',
-    '4. Report the returned handoff ID so I can confirm it on the Jira issue and Bulletin Board.',
+    `1. Call Bulletin Protocol's get-direction for "${snapshot.projectKey}". Stop if it fails or direction.version differs from ${snapshot.version}.`,
+    '2. Use your own label (chatgpt, claude or gemini) for both fromAi and toAi. If unsure, stop.',
+    `3. Call post-handoff once with issueKey "${issueCheck.issueKey}", submissionId "${markerCheck.marker}", directionVersion ${snapshot.version}, status "open", summary "Onboarding test ${markerCheck.marker}" and nextPrompt "Confirm receipt of ${markerCheck.marker} only".`,
+    '4. Do not include secrets, tokens, or credentials. Do not post to any other issue.',
+    '5. Report the returned handoff ID so I can confirm it on the Jira issue and Bulletin Board.',
   ].join('\n');
 }

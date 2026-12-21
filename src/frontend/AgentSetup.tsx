@@ -153,9 +153,12 @@ function AgentSetup({ projectKey, direction, canSteer }: AgentSetupProps) {
   const [agentPass, setAgentPass] = useState(1);
   const [testIssueKey, setTestIssueKey] = useState('');
   const [markerSequence, setMarkerSequence] = useState(1);
+  // The sequence starts over when the page reopens. Keep a stable suffix
+  // per visit so the first optional write cannot replay a previous visit.
+  const [visit] = useState(() => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9));
   const [customMarker, setCustomMarker] = useState<string | null>(null);
 
-  const activeMarker = customMarker ?? makeSetupMarker(snapshot.projectKey, markerSequence);
+  const activeMarker = customMarker ?? makeSetupMarker(snapshot.projectKey, markerSequence) + '-' + visit;
   const issueCheck = validateTestIssueKey(snapshot.projectKey, testIssueKey);
   const markerCheck = validateTestMarker(activeMarker);
   const writePrompt = buildTestHandoffPrompt(
@@ -250,7 +253,7 @@ function AgentSetup({ projectKey, direction, canSteer }: AgentSetupProps) {
         </Inline>
 
         <Text size="small" color="color.text.subtle">
-          Personal checklist for {snapshot.projectKey}. Do these steps in any order, dismiss any time, and reopen from Set up agents to add another AI client. Nothing here is shared or sent automatically.
+          Personal checklist for {snapshot.projectKey}. Do these steps in any order. Reopen from Set up agents. Progress resets when you leave this view. Nothing here is shared or sent automatically.
         </Text>
 
         {agentPass > 1 && (
@@ -307,8 +310,11 @@ function AgentSetup({ projectKey, direction, canSteer }: AgentSetupProps) {
           onToggle={toggleStep}
         >
           <Text>
-            Add Bulletin Protocol as an MCP server in your AI client (for example Claude, Codex, or Antigravity) and sign in with your own Atlassian account inside that client.
+            Ask your site admin to enable Bulletin Protocol tools under Connected apps. Add the remote MCP server below in your AI client and sign in to this Jira site with your own Atlassian account.
           </Text>
+          <Label labelFor="agent-setup-url">Bulletin Protocol server URL</Label>
+          <TextArea id="agent-setup-url" name="agentSetupUrl" testId="agent-setup-url" isReadOnly
+            minimumRows={1} value="https://mcp.atlassian.com/forge/aeab5502-785a-4170-a0dd-ca94b304cfd7" />
           <Text size="small" color="color.text.subtle">
             Never paste API keys or passwords into Jira. Each developer connects their own clients, and every MCP read checks their Jira permissions.
           </Text>
