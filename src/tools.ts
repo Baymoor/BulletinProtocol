@@ -3,7 +3,9 @@
 import { sql, type UpdateQueryResponse } from '@forge/sql';
 import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access';
 import type { Direction } from './contracts';
+import { pendingDecisions } from './decision-impact';
 import { activeDirection } from './direction';
+import { decisionHint, type PendingDecision } from './impact-rules';
 import { projectContext } from './project-context';
 import { MAX_HANDOFFS, readExchanges } from './exchange-read';
 import { logOperationFailure } from './operation-error';
@@ -141,10 +143,23 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
 
   const active = await activeDirection(issue.projectKey);
 
+  // CG-12: every question on this issue that still waits for the project
+  // lead, with the impact that is in force. It is read for the whole issue,
+  // so a reader who lists open work only still learns that a question waits.
+  const decisions = await pendingDecisions(issue.projectKey, issueKey);
+  const impactOf = (decision: PendingDecision) => ({
+    blocks_all: decision.blocksAll,
+    overridden: decision.overridden,
+    reason_given: decision.reasonGiven,
+  });
+  const impacts = new Map(decisions.map((decision) => [decision.id, impactOf(decision)]));
+
   return {
     ok: true as const,
     issue_key: issueKey,
     active_direction_version: active.version,
+    pending_decisions: decisions.map((decision) => ({ handoff_id: decision.id, ...impactOf(decision) })),
+    decision_hint: decisionHint(issueKey, decisions),
     handoffs: rows.map((row) => ({
       id: Number(row.id),
       from_ai: row.from_ai,
@@ -164,6 +179,8 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
       alert_lead: row.alert_lead,
       unresolved: row.unresolved,
       awaiting_reassignment: row.awaiting_reassignment,
+      // Null for everything that is not a waiting question.
+      decision_impact: impacts.get(Number(row.id)) ?? null,
       attachments: files
         .filter((file) => Number(file.handoff_id) === Number(row.id))
         .map((file) => ({

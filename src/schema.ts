@@ -20,6 +20,7 @@
 import { migrationRunner } from '@forge/sql';
 import { Queue } from '@forge/events';
 import { EXCHANGE_MIGRATIONS } from './exchange-schema';
+import { IMPACT_MIGRATIONS } from './impact-schema';
 
 export const CREATE_DIRECTIONS = `
   CREATE TABLE IF NOT EXISTS directions (
@@ -87,6 +88,12 @@ export const DIRECTION_MIGRATIONS = [
   ['v016_direction_taste', 'ALTER TABLE directions ADD COLUMN IF NOT EXISTS taste VARCHAR(2000) NULL'],
 ] as const;
 for (const [name, ddl] of DIRECTION_MIGRATIONS) {
+  migrations.enqueue(name, ddl);
+}
+
+// CG-12: the project lead's changes to the impact of a question. One new
+// table, so every earlier table and row stays as it is.
+for (const [name, ddl] of IMPACT_MIGRATIONS) {
   migrations.enqueue(name, ddl);
 }
 
