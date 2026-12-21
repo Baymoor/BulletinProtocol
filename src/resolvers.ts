@@ -94,7 +94,7 @@ async function answerDecision({ context, payload }: Request<DecisionInput>): Pro
 }
 
 async function saveDirection({ context, payload }: Request<SaveDirectionInput>): Promise<SaveDirectionResult> {
-  // Never forward the entire bridge payload. Only the five form fields cross
+  // Never forward the entire bridge payload. Only known form fields cross
   // this boundary. The user, issue and project come from the Forge context,
   // which the browser cannot change. changeDirection validates all of them
   // and asks Jira about issue access and the project lead before any SQL.
@@ -103,6 +103,8 @@ async function saveDirection({ context, payload }: Request<SaveDirectionInput>):
     goal: payload?.goal,
     constraints: payload?.constraints,
     agentInstructions: payload?.agentInstructions,
+    projectSuccess: payload?.projectSuccess,
+    taste: payload?.taste,
     pivotReason: payload?.pivotReason,
   }, {
     surface: 'issue',

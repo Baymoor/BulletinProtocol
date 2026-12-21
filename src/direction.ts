@@ -15,6 +15,8 @@ interface DirectionRow {
   goal: string;
   constraints_text: string | null;
   agent_instructions: string | null;
+  project_success?: string | null;
+  taste?: string | null;
   pivot_reason: string | null;
   created_at: string;
 }
@@ -22,8 +24,11 @@ interface DirectionRow {
 // Only call after verifying access to the project or its Jira issue. Read
 // one version at a time so opening a tab never downloads the whole history.
 export async function readDirection(projectKey: string, version?: number): Promise<Direction | null> {
+  // A minor deploy can run before the hourly migration adds both columns.
+  // Read one row and explicitly allow-list the public fields below. Never
+  // return the SQL row itself, which also includes the author's account ID.
   const result = await sql.prepare<DirectionRow>(
-    `SELECT version, goal, constraints_text, agent_instructions, pivot_reason, created_at
+    `SELECT *
        FROM directions
       WHERE project_key = ?${version === undefined ? '' : ' AND version = ?'}
       ORDER BY version DESC
@@ -36,6 +41,8 @@ export async function readDirection(projectKey: string, version?: number): Promi
     goal: row.goal,
     constraints: row.constraints_text,
     agent_instructions: row.agent_instructions,
+    project_success: row.project_success ?? null,
+    taste: row.taste ?? null,
     pivot_reason: row.pivot_reason,
     since: row.created_at,
   };
@@ -43,7 +50,8 @@ export async function readDirection(projectKey: string, version?: number): Promi
 
 export async function activeDirection(projectKey: string): Promise<Direction> {
   return (await readDirection(projectKey)) ?? {
-    version: 0, goal: null, constraints: null, agent_instructions: null, pivot_reason: null, since: null,
+    version: 0, goal: null, constraints: null, agent_instructions: null,
+    project_success: null, taste: null, pivot_reason: null, since: null,
   };
 }
 
@@ -63,6 +71,8 @@ type CheckedInput = {
   goal: string;
   constraints: string | null;
   agentInstructions: string | null;
+  projectSuccess?: string | null;
+  taste?: string | null;
   pivotReason: string | null;
 };
 
@@ -92,9 +102,10 @@ function validate(input: unknown): CheckedInput | { problem: string } {
   }
 
   // Trim first, then measure, so spaces around the text never count.
-  const texts = { goal: '', constraints: '', agentInstructions: '', pivotReason: '' };
+  const texts = { goal: '', constraints: '', agentInstructions: '', projectSuccess: '', taste: '', pivotReason: '' };
   for (const field of Object.keys(texts) as (keyof typeof texts)[]) {
     const value = raw[field];
+    if ((field === 'projectSuccess' || field === 'taste') && value === undefined) continue;
     if (typeof value !== 'string') return { problem: `${field} must be text.` };
     texts[field] = value.trim();
     if (texts[field].length > DIRECTION_LIMITS[field]) {
@@ -115,6 +126,10 @@ function validate(input: unknown): CheckedInput | { problem: string } {
     goal: texts.goal,
     constraints: texts.constraints || null,
     agentInstructions: texts.agentInstructions || null,
+    // Older clients omit these fields. Preserve them on a pivot, while
+    // allowing a lead to explicitly clear one with an empty string.
+    projectSuccess: raw.projectSuccess === undefined ? undefined : texts.projectSuccess || null,
+    taste: raw.taste === undefined ? undefined : texts.taste || null,
     pivotReason: pivot ? texts.pivotReason : null,
   };
 }
@@ -156,6 +171,13 @@ export async function changeDirection(input: unknown, caller: DirectionCaller): 
     const active = await activeDirection(projectKey);
     if (active.version !== baseVersion) return staleDirection(active, baseVersion);
 
+    const success = checked.projectSuccess === undefined ? active.project_success : checked.projectSuccess;
+    const taste = checked.taste === undefined ? active.taste : checked.taste;
+    // Keep ordinary saves available on pre-v015 sites. When either new
+    // field has content, save both in the same version-guarded statement.
+    // Never retry with the old columns and silently discard the lead's text.
+    const withChecks = Boolean(success || taste);
+
     // 5. The write itself decides who wins. Another save can land between
     //    step 4 and this statement, and Forge SQL has no transactions, so a
     //    separate check could never close that gap. Two things protect it:
@@ -171,8 +193,8 @@ export async function changeDirection(input: unknown, caller: DirectionCaller): 
       const inserted = await sql
         .prepare<UpdateQueryResponse>(
           `INSERT INTO directions
-             (project_key, version, goal, constraints_text, agent_instructions, pivot_reason, created_by)
-           SELECT ?, ?, ?, ?, ?, ?, ?
+             (project_key, version, goal, constraints_text, agent_instructions, pivot_reason, created_by${withChecks ? ', project_success, taste' : ''})
+           SELECT ?, ?, ?, ?, ?, ?, ?${withChecks ? ', ?, ?' : ''}
              FROM (SELECT COALESCE(MAX(version), 0) AS version FROM directions WHERE project_key = ?) AS latest
             WHERE latest.version = ?`
         )
@@ -184,6 +206,7 @@ export async function changeDirection(input: unknown, caller: DirectionCaller): 
           checked.agentInstructions,
           checked.pivotReason,
           accountId,
+          ...(withChecks ? [success ?? null, taste ?? null] : []),
           // Parameters of the version check inside the INSERT.
           projectKey,
           baseVersion
@@ -219,8 +242,9 @@ export async function changeDirection(input: unknown, caller: DirectionCaller): 
     }
     // Log the kind of error only. The text could contain project details.
     console.error('saveDirection failed:', error instanceof Error ? error.name : 'Unknown error');
-    if (error instanceof Error && /doesn't exist|does not exist|no such table/i.test(error.message)) {
-      return fail('NOT_READY', 'The database is still being set up. Try again in a minute.');
+    if (error instanceof Error && (/doesn't exist|does not exist|no such table|unknown column|has no column named/i.test(error.message)
+      || (error as { context?: { debug?: { errno?: number } } }).context?.debug?.errno === 1054)) {
+      return fail('NOT_READY', 'The database is still being set up. Keep your draft open and try again after the next database update.');
     }
     // The wording covers the rare case where the row was written but could
     // not be read back: the developer reloads and sees what is really stored.

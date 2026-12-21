@@ -21,14 +21,13 @@ modules:
   # ---- The 6 tools. Limits: max 10 inputs, flat types only: no lists, no objects, just text/numbers/boolean, description max 255 chars ----
   action:
     - key: get-direction
-      name: Get project direction
+      name: Get Project Context
       function: getDirection
       actionVerb: GET
       description: >-
-        Call this first in every session. Returns the active Project Direction
-        for a Jira project: version, goal, constraints and shared agent
-        instructions. Pass the version as directionVersion when you post a
-        handoff.
+        Call this first in a fresh session or before a new task. Read the lead's
+        Project Context in project_context (Markdown) before editing. Recheck
+        before submitting work and pass direction.version as directionVersion.
       inputs:
         projectKey:
           title: Project key

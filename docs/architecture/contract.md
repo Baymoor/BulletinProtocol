@@ -13,6 +13,16 @@ Trace one row in the middle table. If it says `DEMO-1` and version 2, match its 
 - The unique attachment pair is `(handoff_id, attachment_id)`. The same Jira file may be referenced in different handoffs. The artifact records metadata. Jira hosts the file.
 - A project viewer can read direction history on the project page without an issue. The page has no method to list issues or count handoffs. An issue-level read checks that issue with Jira as the current caller.
 
+## Project Context · v015 and v016
+
+The project lead publishes one goal with optional constraints, agent instructions, **Project success** and **Taste**. Project success describes evidence an agent can collect. Taste records what a person should try before approving the work. For a report, the totals might need to match the source data while a reader checks whether the chart makes sense. A checklist records expectations. It cannot certify that anyone performed the review.
+
+The two [additive migrations](../../src/schema.ts) add nullable `project_success` and `taste` columns to each direction. Each accepts up to 2,000 characters after trimming. Existing rows keep their versions. An older client that omits either field preserves its active value. Sending an empty string clears that field on the new version. A save containing new text must wait for both columns to exist.
+
+The lead edits Project Context in Jira through **Set direction** or **Change direction**. An unsaved draft stays in the editor. After publication, **View Markdown sent to agents** on the project tab shows the same Markdown as the `project_context` string in `get-direction`. Both use one [formatter](../../src/project-context.ts) that includes the project key, version, guidance and the lead's words in block quotes. Empty sections are omitted. At v0, `project_context` is null. No separate file or MCP editing tool is involved.
+
+The project tab gives the developer a reusable prompt for fresh sessions. For example, “Before starting a task or editing files, call Bulletin Protocol’s get-direction for DEMO. Read project_context and confirm the version and goal. If unavailable, pause and tell me.” The client has to call the tool. Bulletin cannot detect when a client starts a fresh session. The version check on submissions still applies.
+
 ## Exchange storage · local candidate v004–v014
 
 The [additional migrations](../../src/exchange-schema.ts) preserve the original tables and add two more. A new request, the assigned agent's result and the sender's review have separate write actions. The original `parent_id` link remains readable for older exchanges and Jira answers.
@@ -35,14 +45,14 @@ All six actions require a signed-in caller. The server takes the account from Fo
 
 | Tool | Required input | Optional input | Successful result |
 | --- | --- | --- | --- |
-| `get-direction` | `projectKey` | None | `project_key`, `direction` and `hint` |
+| `get-direction` | `projectKey` | None | `project_key`, `direction`, `project_context` and `hint` |
 | `post-handoff` | `issueKey`, `fromAi`, `toAi`, `summary`, `nextPrompt`, `directionVersion`, `submissionId` | `status`, `referenceUrls`, `attachmentIds` | `handoff_id`, `issue_key`, `from_ai`, `to_ai`, `status`, `direction_version`, `references_linked`, `attachments_linked` |
 | `submit-result` | `issueKey`, `handoffId`, `fromAi`, `summary`, `directionVersion`, `submissionId` | `referenceUrls` | `reply_id`, `handoff_id`, `closed` is false |
 | `review-handoff` | `issueKey`, `handoffId`, `fromAi`, `summary`, `directionVersion`, `submissionId`, `outcome` | `referenceUrls`, `stillNeeded`, `availableAgents` | `reply_id`, `closed`, `alert_lead`, `unresolved`, `next_handoff_id`, `assigned_to` |
 | `list-handoffs` | `issueKey` | `toAi`, `status`, `limit` | `issue_key`, `active_direction_version`, `handoffs` with pending reviews first, then newest first |
 | `list-attachments` | `issueKey` | None | `issue_key`, `attachments` with metadata and linked handoff IDs, plus a note |
 
-Results have an `ok` boolean. Read `direction.version` before starting work and use that value on submission. A direction also carries `goal`, `constraints`, `agent_instructions`, `pivot_reason` and `since`. The issue list includes the message, its original direction version, reply relationship, pre-pivot flag, timestamp and attachment metadata.
+Results have an `ok` boolean. Read `direction.version` before starting work and use that value on submission. A direction also carries `goal`, `constraints`, `agent_instructions`, `project_success`, `taste`, `pivot_reason` and `since`. The issue list includes the message, its original direction version, reply relationship, pre-pivot flag, timestamp and attachment metadata.
 
 **Limits.** Agent labels are `claude`, `gemini` and `chatgpt`. Send an open request to an agent or a blocked question to `human`. The Jira panel supplies the human answer. The summary accepts 2,000 characters and the next step 4,000. Both are required after trimming. Pass attachment IDs as comma-separated digits. Lists default to open, accept blocked, done or all, and return 10 entries by default. The server bounds the limit to 1–25.
 

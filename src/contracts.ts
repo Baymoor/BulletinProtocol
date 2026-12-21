@@ -7,6 +7,9 @@ export interface Direction {
   goal: string | null;
   constraints: string | null;
   agent_instructions: string | null;
+  // Older directions predate the two optional review prompts.
+  project_success?: string | null;
+  taste?: string | null;
   pivot_reason: string | null;
   since: string | null;
 }
@@ -68,6 +71,8 @@ export const DIRECTION_LIMITS = {
   goal: 2000,
   constraints: 4000,
   agentInstructions: 4000,
+  projectSuccess: 2000,
+  taste: 2000,
   pivotReason: 1000,
 } as const;
 
@@ -80,6 +85,8 @@ export type SaveDirectionInput = {
   goal: string;
   constraints: string;
   agentInstructions: string;
+  projectSuccess: string;
+  taste: string;
   pivotReason: string;
 };
 
@@ -112,7 +119,7 @@ export type PanelResolvers = {
 // prevents handoff details or counts from creeping into this read path.
 export type ProjectData =
   | { ready: false }
-  | { ready: true; canSteer: boolean; direction: Direction; earlier: Direction | null };
+  | { ready: true; projectKey: string; canSteer: boolean; direction: Direction; earlier: Direction | null };
 
 export type ProjectResolvers = {
   getProjectData: (input: { earlierVersion?: number }) => ProjectData;

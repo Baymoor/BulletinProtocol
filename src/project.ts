@@ -25,7 +25,7 @@ async function getProjectData({ context, payload }: Request<{ earlierVersion?: n
       earlier = await readDirection(key, version);
       if (!earlier) return { ready: false };
     }
-    return { ready: true, direction, earlier, canSteer: project.lead?.accountId === accountId };
+    return { ready: true, projectKey: key, direction, earlier, canSteer: project.lead?.accountId === accountId };
   } catch (error) {
     console.error('getProjectData failed:', error instanceof Error ? error.name : 'Unknown error');
     return { ready: false };
@@ -33,7 +33,7 @@ async function getProjectData({ context, payload }: Request<{ earlierVersion?: n
 }
 
 function saveProjectDirection({ context, payload }: Request<SaveDirectionInput>) {
-  // changeDirection validates the five editable fields and rechecks the
+  // changeDirection validates the editable fields and rechecks the
   // lead. A claimed account, issue or project inside the draft has no role.
   return changeDirection(payload, {
     surface: 'project',

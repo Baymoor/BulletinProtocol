@@ -80,6 +80,16 @@ for (const [name, ddl] of EXCHANGE_MIGRATIONS) {
   migrations.enqueue(name, ddl);
 }
 
+// Existing rows keep their version and receive NULL for both new fields.
+// Register separate steps so a retry can resume between column additions.
+export const DIRECTION_MIGRATIONS = [
+  ['v015_direction_success', 'ALTER TABLE directions ADD COLUMN IF NOT EXISTS project_success VARCHAR(2000) NULL'],
+  ['v016_direction_taste', 'ALTER TABLE directions ADD COLUMN IF NOT EXISTS taste VARCHAR(2000) NULL'],
+] as const;
+for (const [name, ddl] of DIRECTION_MIGRATIONS) {
+  migrations.enqueue(name, ddl);
+}
+
 const queue = new Queue({ key: 'schema-migration-queue' });
 
 // Called by the install/upgrade trigger and the hourly scheduled trigger.

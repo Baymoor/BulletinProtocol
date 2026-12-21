@@ -20,6 +20,8 @@ export default function DirectionEditor({ initial, copyFrom = initial, save, onC
     goal: copyFrom.goal ?? '',
     constraints: copyFrom.constraints ?? '',
     agentInstructions: copyFrom.agent_instructions ?? '',
+    projectSuccess: copyFrom.project_success ?? '',
+    taste: copyFrom.taste ?? '',
     // A previous pivot explains the old goal, not the change being proposed.
     pivotReason: '',
   }));
@@ -72,6 +74,8 @@ export default function DirectionEditor({ initial, copyFrom = initial, save, onC
       onGoalChange={value => edit('goal', value)}
       onConstraintsChange={value => edit('constraints', value)}
       onAgentInstructionsChange={value => edit('agentInstructions', value)}
+      onProjectSuccessChange={value => edit('projectSuccess', value)}
+      onTasteChange={value => edit('taste', value)}
       onPivotReasonChange={value => edit('pivotReason', value)}
       saving={saving}
       error={error}

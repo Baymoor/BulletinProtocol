@@ -303,6 +303,8 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
   const goal = nonEmpty(direction.goal);
   const constraints = nonEmpty(direction.constraints);
   const agentInstructions = nonEmpty(direction.agent_instructions);
+  const projectSuccess = nonEmpty(direction.project_success);
+  const taste = nonEmpty(direction.taste);
   const pivotReason = nonEmpty(direction.pivot_reason);
   const since = nonEmpty(direction.since);
 
@@ -315,7 +317,7 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
       <Inline spread="space-between" alignBlock="center" shouldWrap space="space.100">
         <Inline space="space.100" alignBlock="center" shouldWrap>
           <Heading as="h2" size="medium">
-            Project Direction
+            Project Context
           </Heading>
           {hasDirection ? (
             <Lozenge appearance="inprogress">v{direction.version}</Lozenge>
@@ -365,6 +367,9 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
               <DirectionField label="Agent instructions" value={agentInstructions} />
             )}
 
+            {projectSuccess && <DirectionField label="Project success" value={projectSuccess} />}
+            {taste && <DirectionField label="Taste · human review" value={taste} />}
+
             {/* Highlight why the project pivoted whenever a pivot reason was recorded */}
             {pivotReason && (
               <Box xcss={pivotReasonBoxStyle} testId="direction-pivot-reason">
@@ -385,8 +390,8 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
           testId="direction-unset-state"
         >
           <Text>
-            Agents currently read direction version 0 for this project. Once the project lead sets
-            direction v1, the active goal, constraints, and instructions will appear here.
+            Agents currently read direction version 0 for this project. The project lead can set
+            direction v1 to publish Project Context for all agents.
           </Text>
         </SectionMessage>
       )}

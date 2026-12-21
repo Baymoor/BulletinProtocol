@@ -55,7 +55,7 @@ mock.module('@forge/react', { exports: {
 } });
 mock.module('@forge/bridge', { exports: { makeInvoke: () => invoke } });
 
-const { CREATE_DIRECTIONS }: typeof import('../src/schema') = require('../src/schema');
+const { CREATE_DIRECTIONS, DIRECTION_MIGRATIONS }: typeof import('../src/schema') = require('../src/schema');
 const { handler }: typeof import('../src/project') = require('../src/project');
 const { handler: panel }: typeof import('../src/resolvers') = require('../src/resolvers');
 const { getDirection }: typeof import('../src/tools') = require('../src/tools');
@@ -65,6 +65,9 @@ beforeEach(() => {
   db = new DatabaseSync(':memory:');
   db.exec(CREATE_DIRECTIONS.replace('BIGINT', 'INTEGER').replace('AUTO_INCREMENT ', '')
     .replace(/UNIQUE KEY \w+/g, 'UNIQUE'));
+  for (const [, ddl] of DIRECTION_MIGRATIONS) {
+    db.exec(ddl.replace('ADD COLUMN IF NOT EXISTS', 'ADD COLUMN'));
+  }
   paths = [];
   sqlCalls = 0;
   actor = 'lead';
@@ -110,7 +113,8 @@ test('CG-11: viewers read only project data and cannot publish by claiming the l
   assert.ok(result.ready);
   assert.equal(result.direction.version, 0);
   assert.equal(result.canSteer, false);
-  assert.deepEqual(Object.keys(result).sort(), ['canSteer', 'direction', 'earlier', 'ready']);
+  assert.deepEqual(Object.keys(result).sort(), ['canSteer', 'direction', 'earlier', 'projectKey', 'ready']);
+  assert.equal(result.projectKey, 'CG');
   assert.deepEqual(paths, ['/rest/api/3/project/CG']);
   const denied = await publish(0, { accountId: 'lead', projectKey: 'OTHER' });
   assert.ok(!denied.ok && denied.error === 'ACCESS_DENIED');
@@ -215,6 +219,79 @@ test('CG-11: an empty tab can publish v1, refresh and show the same goal as MCP'
   } finally { await ui.close(); }
 });
 
+test('CG-9: only published text reaches the same versioned Markdown in Jira and MCP', async () => {
+  const ui = await openPage();
+  const readMcp = () => getDirection({ projectKey: 'CG' }, { principal: { accountId: 'reader' } });
+  try {
+    assert.equal(ui.count('context-toggle'), 0);
+    assert.equal(ui.count('agent-prompt'), 0);
+    await ui.click('direction-steer');
+    await ui.edit('direction-goal-input', 'A useful report\n\n## Notes');
+    await ui.edit('direction-constraints-input', 'One page');
+    await ui.edit('direction-agent-instructions-input', 'Check the source');
+    await ui.edit('direction-project-success-input', '  All totals match  ');
+    await ui.edit('direction-taste-input', 'Read it on a phone');
+    const before = await readMcp();
+    assert.ok(before.ok && before.project_context === null);
+    await ui.submit();
+    assert.equal(ui.count('project-context'), 0);
+    assert.match(ui.control('agent-prompt').value, /get-direction for CG/);
+    assert.doesNotMatch(ui.control('agent-prompt').value, /A useful report/);
+    assert.equal(ui.control('agent-prompt').isReadOnly, true);
+    await ui.click('context-toggle');
+    const seen = await readMcp();
+    assert.ok(seen.ok && seen.project_context);
+    assert.equal(seen.direction.project_success, 'All totals match');
+    assert.equal(seen.direction.taste, 'Read it on a phone');
+    const md = seen.project_context;
+    assert.equal(ui.control('project-context').value, md);
+    assert.equal(ui.control('project-context').isReadOnly, true);
+    assert.match(md, /^# Project Context · CG · v1\n/);
+    assert.match(md, /> A useful report\n>\n> ## Notes/);
+    assert.deepEqual(md.match(/^## .+$/gm), ['## Project goal', '## Constraints',
+      '## Agent instructions', '## Project success', '## Taste']);
+    for (const line of ['One page', 'Check the source', 'All totals match', 'Read it on a phone']) {
+      assert.ok(md.includes('> ' + line));
+    }
+    assert.doesNotMatch(md, /created_by|accountId/);
+    await ui.click('context-toggle');
+    assert.equal(ui.count('project-context'), 0);
+  } finally { await ui.close(); }
+});
+
+test('CG-9: the same starter prompt retrieves the lead’s revised context without copying another project or a draft', async () => {
+  db.exec("INSERT INTO directions (project_key, version, goal, created_by) VALUES ('OTHER', 9, 'Unrelated', 'bob')");
+  assert.ok((await publish(0, { projectSuccess: 'Three pages', taste: 'First review' })).ok);
+  const ui = await openPage();
+  const retrieve = () => getDirection({ projectKey: 'CG' }, { principal: { accountId: 'reader' } });
+  try {
+    const prompt = ui.control('agent-prompt').value;
+    await ui.click('direction-steer');
+    await ui.edit('direction-goal-input', 'Only the summary');
+    await ui.edit('direction-project-success-input', 'One page');
+    await ui.edit('direction-taste-input', 'Check legibility');
+    await ui.edit('direction-pivot-reason-input', 'Shorter review');
+    const editing = await retrieve();
+    assert.ok(editing.ok && editing.project_context);
+    assert.match(editing.project_context, /Three pages/);
+    assert.doesNotMatch(editing.project_context, /Unrelated|One page|Check legibility/);
+    await ui.submit();
+    assert.equal(ui.control('agent-prompt').value, prompt);
+    const after = await retrieve();
+    assert.ok(after.ok && after.project_context);
+    assert.match(after.project_context, /CG · v2/);
+    assert.match(after.project_context, /> One page/);
+    assert.match(after.project_context, /> Check legibility/);
+    assert.doesNotMatch(after.project_context, /Unrelated|Three pages|First review/);
+    await ui.click('context-toggle');
+    assert.equal(ui.control('project-context').value, after.project_context);
+    actor = 'viewer';
+    const forged = await publish(2, { projectSuccess: 'Override', taste: 'Approved', canSteer: true });
+    assert.ok(!forged.ok && forged.error === 'ACCESS_DENIED');
+    assert.deepEqual(await retrieve(), after);
+  } finally { await ui.close(); }
+});
+
 test('CG-11: a viewer can browse history without issue cards, editing controls or retained data on denial', async () => {
   assert.ok((await publish(0)).ok && (await publish(1)).ok);
   actor = 'viewer';
@@ -222,6 +299,9 @@ test('CG-11: a viewer can browse history without issue cards, editing controls o
   try {
     await ui.click('history-toggle');
     assert.equal(ui.count('history-card'), 1);
+    await ui.click('context-toggle');
+    assert.match(ui.control('project-context').value, /CG · v2/);
+    assert.doesNotMatch(ui.control('project-context').value, /Goal 1/);
     for (const id of ['direction-steer', 'history-copy', 'handoffs-section', 'blocked-decisions-banner']) {
       assert.equal(ui.count(id), 0);
     }
@@ -229,11 +309,15 @@ test('CG-11: a viewer can browse history without issue cards, editing controls o
     await ui.click('direction-refresh-button');
     assert.equal(ui.count('direction-card'), 0);
     assert.equal(ui.count('history-card'), 0);
+    assert.equal(ui.count('project-context'), 0);
+    assert.equal(ui.count('agent-prompt'), 0);
   } finally { await ui.close(); }
 });
 
 test('CG-9: copy history, cancel safely, keep draft through panel conflict, then publish a fresh version', async () => {
-  for (let base = 0; base < 3; base++) assert.ok((await publish(base)).ok);
+  for (let base = 0; base < 3; base++) {
+    assert.ok((await publish(base, { projectSuccess: 'Evidence ' + base, taste: 'Try ' + base })).ok);
+  }
   const ui = await openPage();
   try {
     await ui.click('history-toggle');
@@ -248,6 +332,8 @@ test('CG-9: copy history, cancel safely, keep draft through panel conflict, then
     assert.equal(ui.control('direction-pivot-reason-input').value, '');
     assert.equal(ui.control('direction-constraints-input').value, 'Public only');
     assert.equal(ui.control('direction-agent-instructions-input').value, 'Check the source');
+    assert.equal(ui.control('direction-project-success-input').value, 'Evidence 1');
+    assert.equal(ui.control('direction-taste-input').value, 'Try 1');
     await ui.edit('direction-pivot-reason-input', 'Restore the earlier approach');
     // Cancel must not have created v4. Now a second user session wins
     // the race, after the draft has been copied but before it is saved.
@@ -261,6 +347,11 @@ test('CG-9: copy history, cancel safely, keep draft through panel conflict, then
     const result = await read(2);
     assert.ok(result.ready && result.direction.version === 5);
     assert.equal(result.direction.goal, 'Goal 2');
+    assert.equal(result.direction.project_success, 'Evidence 1');
+    assert.equal(result.direction.taste, 'Try 1');
+    await ui.click('context-toggle');
+    assert.match(ui.control('project-context').value, /CG · v5/);
+    assert.match(ui.control('project-context').value, /> Restore the earlier approach/);
     assert.equal(result.direction.pivot_reason, 'Restore the earlier approach');
     assert.equal(result.earlier?.pivot_reason, 'Changed scope');
   } finally { await ui.close(); }

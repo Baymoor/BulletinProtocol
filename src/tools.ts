@@ -4,6 +4,7 @@ import { sql, type UpdateQueryResponse } from '@forge/sql';
 import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access';
 import type { Direction } from './contracts';
 import { activeDirection } from './direction';
+import { projectContext } from './project-context';
 import { MAX_HANDOFFS, readExchanges } from './exchange-read';
 import { logOperationFailure } from './operation-error';
 import { saveRequest } from './handoff-store';
@@ -99,10 +100,11 @@ export const getDirection = tool('get-direction', async (payload) => {
     ok: true as const,
     project_key: projectKey,
     direction,
+    project_context: projectContext(projectKey, direction),
     hint:
       direction.version === 0
         ? 'No direction is set for this project yet. Ask the project lead to set one in Jira. Use directionVersion 0 until then.'
-        : 'Work toward this goal within these constraints. Pass direction.version as directionVersion in post-handoff.',
+        : 'Read project_context before starting work. Pass direction.version as directionVersion when submitting work.',
   };
 });
 

@@ -168,7 +168,7 @@ const candidatePanel = async () => {
 
 test('Upgrade: run the additive migrations over populated v003 tables without hiding older history', async () => {
   assert.deepEqual(migrations.map(step => step.name.slice(0, 4)),
-    Array.from({ length: 14 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
+    Array.from({ length: 16 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
   database.close();
   database = new DatabaseSync(':memory:');
   applyMigrations(0, 3);
@@ -1387,6 +1387,41 @@ const submitDirection = (values: Record<string, unknown> = {}, user = actor, pro
 
 const storedDirections = () => database.prepare('SELECT * FROM directions ORDER BY version').all();
 
+test('CG-9: old sites can still read and save, but cannot silently drop a new field during migration', async () => {
+  database.close();
+  database = new DatabaseSync(':memory:');
+  applyMigrations(0, 14);
+  const first = await submitDirection();
+  assert.ok(first.ok && first.direction.taste === null);
+  const seen = await getDirection({ projectKey: 'CG' }, actor);
+  assert.ok(seen.ok && seen.project_context);
+  assert.doesNotMatch(seen.project_context, /## Taste|## Project success/);
+  const draft = { baseVersion: 1, pivotReason: 'Add checks', projectSuccess: 'Within budget', taste: 'Try it' };
+  for (let next = 14; next < 16; next++) {
+    const delayed = await submitDirection(draft);
+    assert.ok(!delayed.ok && delayed.error === 'NOT_READY');
+    assert.equal(storedDirections().length, 1);
+    applyMigrations(next, next + 1);
+  }
+  const published = await submitDirection(draft);
+  assert.ok(published.ok && published.direction.version === 2);
+  assert.equal(published.direction.project_success, 'Within budget');
+  assert.equal(published.direction.taste, 'Try it');
+  assert.equal(storedDirections()[0].project_success, null);
+});
+
+test('CG-9: omitted checks survive an older client, explicit blank checks clear only the new version', async () => {
+  assert.ok((await submitDirection({ projectSuccess: 'One page', taste: 'Check the layout' })).ok);
+  const next = await submitDirection({ baseVersion: 1, pivotReason: 'Update' });
+  assert.ok(next.ok && next.direction.project_success === 'One page' && next.direction.taste === 'Check the layout');
+  const clear = await submitDirection({ baseVersion: 2, pivotReason: 'Remove checks', projectSuccess: ' ', taste: '' });
+  assert.ok(clear.ok && clear.direction.project_success === null && clear.direction.taste === null);
+  assert.equal(storedDirections()[1].taste, 'Check the layout');
+  const seen = await getDirection({ projectKey: 'CG' }, actor);
+  assert.ok(seen.ok && seen.project_context);
+  assert.doesNotMatch(seen.project_context, /## Taste|## Project success|Check the layout|One page/);
+});
+
 test('CG-9: save as the current lead, independent of user and project fields in the draft', async () => {
   const initial = await submitDirection({
     goal: " Team's goal ", constraints: '  ', agentInstructions: ' Read first ',
@@ -1438,10 +1473,13 @@ test('CG-9: trim before checking limits and require a reason for changes', async
   const full = {
     baseVersion: 1, goal: 'a'.repeat(2000), constraints: 'b'.repeat(4000),
     agentInstructions: 'c'.repeat(4000), pivotReason: 'd'.repeat(1000),
+    projectSuccess: 'e'.repeat(2000), taste: 'f'.repeat(2000),
   };
   for (const invalid of [
     { baseVersion: -1 }, { baseVersion: '1' }, { baseVersion: 1.5 }, { goal: '  ' },
     { constraints: false }, { agentInstructions: null }, { pivotReason: '  ' },
+    { projectSuccess: null }, { taste: true },
+    { projectSuccess: full.projectSuccess + 'x' }, { taste: full.taste + 'x' },
     { goal: full.goal + 'x' }, { constraints: full.constraints + 'x' },
     { agentInstructions: full.agentInstructions + 'x' }, { pivotReason: full.pivotReason + 'x' },
   ]) {

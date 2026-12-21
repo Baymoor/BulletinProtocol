@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import ForgeReconciler, { Box, Button, Heading, Inline, SectionMessage, Stack, Text, xcss } from '@forge/react';
+import ForgeReconciler, { Box, Button, Heading, Inline, Label, SectionMessage, Stack, Text, TextArea, xcss } from '@forge/react';
 import { makeInvoke } from '@forge/bridge';
 import type { Direction, ProjectData, ProjectResolvers } from '../contracts';
 import DirectionEditor from './DirectionEditor';
 import { DirectionSummary } from './DirectionOverview';
+import { projectContext } from '../project-context';
 
 const invoke = makeInvoke<ProjectResolvers>();
 const historyStyle = xcss({
@@ -17,6 +18,7 @@ function ProjectPage() {
   const [request, setRequest] = useState<{ earlierVersion?: number }>({});
   const [refreshing, setRefreshing] = useState(true);
   const [copyFrom, setCopyFrom] = useState<Direction | null>(null);
+  const [showMarkdown, setShowMarkdown] = useState(false);
 
   // Load a single historical version only when a viewer requests it.
   // Never bring back data from a slower, superseded request.
@@ -43,7 +45,7 @@ function ProjectPage() {
     );
   }
 
-  const { direction, earlier, canSteer } = data;
+  const { projectKey, direction, earlier, canSteer } = data;
   if (canSteer && copyFrom) {
     return (
       <Stack space="space.150">
@@ -64,6 +66,10 @@ function ProjectPage() {
     );
   }
 
+  // Always preview the active version, even when browsing an older one.
+  const markdown = projectContext(projectKey, direction);
+  const prompt = `Before starting a task or editing files, call Bulletin Protocol's get-direction for ${projectKey}. ` +
+    'Read project_context and confirm the version and goal. If unavailable, pause and tell me.';
   return (
     <Stack space="space.250">
       <DirectionSummary
@@ -73,6 +79,26 @@ function ProjectPage() {
         onSteer={canSteer ? () => setCopyFrom(direction) : undefined}
       />
       {!canSteer && <Text>Only the Jira project lead can publish a direction.</Text>}
+      {markdown && (
+        <Stack space="space.100">
+          <Label labelFor="agent-prompt">Prompt for a fresh agent session</Label>
+          <TextArea id="agent-prompt" name="agentPrompt" testId="agent-prompt"
+            isReadOnly minimumRows={2} value={prompt} />
+          <Inline>
+            <Button appearance="subtle" testId="context-toggle" onClick={() => setShowMarkdown(!showMarkdown)}>
+              {showMarkdown ? 'Hide Markdown' : 'View Markdown sent to agents'}
+            </Button>
+          </Inline>
+          {showMarkdown && (
+            <Stack space="space.050">
+              <Label labelFor="project-context">Project Context · v{direction.version}</Label>
+              <TextArea id="project-context" name="projectContext" testId="project-context"
+                isReadOnly minimumRows={10} value={markdown} />
+              <Text size="small">Agents receive this Markdown when they call get-direction. Only the project lead can update it through Change direction.</Text>
+            </Stack>
+          )}
+        </Stack>
+      )}
       {direction.version > 1 && (
         <Stack space="space.150">
           <Inline alignBlock="center" spread="space-between" shouldWrap space="space.100">
@@ -90,6 +116,8 @@ function ProjectPage() {
                 <Text weight="semibold">{earlier.goal}</Text>
                 {earlier.constraints && <Text>Constraints · {earlier.constraints}</Text>}
                 {earlier.agent_instructions && <Text>Agent instructions · {earlier.agent_instructions}</Text>}
+                {earlier.project_success && <Text>Project success · {earlier.project_success}</Text>}
+                {earlier.taste && <Text>Taste · {earlier.taste}</Text>}
                 {earlier.pivot_reason && <Text>Pivot reason · {earlier.pivot_reason}</Text>}
                 <Inline shouldWrap space="space.100">
                   <Button testId="history-older" isDisabled={refreshing || earlier.version <= 1}
