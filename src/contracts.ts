@@ -7,12 +7,36 @@ export interface Direction {
   goal: string | null;
   constraints: string | null;
   agent_instructions: string | null;
+  // Older directions predate the two optional review prompts.
+  project_success?: string | null;
+  taste?: string | null;
   pivot_reason: string | null;
   since: string | null;
+  // Only field names cross the bridge. The previous text stays in history.
+  changed_fields?: string[];
+}
+
+export type ReviewOutcome = 'accept' | 'follow_up' | 'close';
+
+// A separate result or final review contribution attached to a parent handoff.
+// Stored in its own table so each contribution keeps its own ID, author, timestamp,
+// direction version, and validated reference links.
+export interface PanelReply {
+  id: number;
+  fromAi: string;
+  createdAt: string;
+  directionVersion: number;
+  summary: string;
+  referenceUrls: string[];
+  outcome?: ReviewOutcome;
+  stillNeeded?: string;
 }
 
 export interface PanelHandoff {
   id: number;
+  // An older panel payload may omit this. The resolver checks the linked
+  // request belongs to the same Jira issue before exposing its number.
+  replyTo?: number | null;
   fromAi: string;
   toAi: string;
   status: HandoffStatus;
@@ -22,6 +46,18 @@ export interface PanelHandoff {
   directionGoal: string | null;
   prePivot: boolean;
   createdAt: string;
+  // Optional enriched fields supplied by newer issue panel reads. Older payloads
+  // may omit every field below without breaking the panel.
+  referenceUrls?: string[];
+  result?: PanelReply;
+  review?: PanelReply;
+  followUpOf?: number | null;
+  awaitingReview?: boolean;
+  alertLead?: boolean;
+  unresolved?: boolean;
+  awaitingReassignment?: boolean;
+  issueWeight?: number;
+  handoffWeight?: number;
 }
 
 // canSteer tells the panel whether to offer the "Set direction" or "Change
@@ -37,6 +73,8 @@ export const DIRECTION_LIMITS = {
   goal: 2000,
   constraints: 4000,
   agentInstructions: 4000,
+  projectSuccess: 2000,
+  taste: 2000,
   pivotReason: 1000,
 } as const;
 
@@ -49,6 +87,8 @@ export type SaveDirectionInput = {
   goal: string;
   constraints: string;
   agentInstructions: string;
+  projectSuccess: string;
+  taste: string;
   pivotReason: string;
 };
 
@@ -75,4 +115,32 @@ export type PanelResolvers = {
   getPanelData: () => PanelData;
   answerDecision: (input: DecisionInput) => DecisionResult;
   saveDirection: (input: SaveDirectionInput) => SaveDirectionResult;
+};
+
+// The direction-only read stays independent of the board and issue permissions.
+export type ProjectData =
+  | { ready: false }
+  | { ready: true; projectKey: string; canSteer: boolean; direction: Direction; earlier: Direction | null };
+
+export type BoardLane = 'attention' | 'progress' | 'completed';
+export interface BoardItem {
+  issueKey: string;
+  title: string;
+  lane: BoardLane;
+  active: number;
+  decisions: number;
+  completed: number;
+  unresolved: number;
+  unassigned: number;
+}
+
+export type BoardData = { ready: false } | { ready: true; items: BoardItem[] };
+export type BoardDecisionInput = DecisionInput & { issueKey: string };
+
+export type ProjectResolvers = {
+  getBoard: () => BoardData;
+  getBoardItem: (input: { issueKey: string }) => PanelData;
+  answerBoardDecision: (input: BoardDecisionInput) => DecisionResult;
+  getProjectData: (input: { earlierVersion?: number }) => ProjectData;
+  saveProjectDirection: (input: SaveDirectionInput) => SaveDirectionResult;
 };

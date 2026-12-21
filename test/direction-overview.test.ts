@@ -23,6 +23,7 @@ const APPROVED_UI_KIT = new Set([
   'EmptyState',
   'Heading',
   'Inline',
+  'Link',
   'Lozenge',
   'SectionMessage',
   'Stack',
@@ -197,6 +198,8 @@ test('CG-11: renders active direction fields when present and hides blank option
     goal: 'Share HTTPS reference links only',
     constraints: 'No file uploads over MCP',
     agent_instructions: 'Keep briefs under 150 words',
+    project_success: 'Every link resolves',
+    taste: 'Check the mobile layout',
     pivot_reason: 'Switched to bring-your-own storage',
     since: '2026-12-16 14:00:00',
   };
@@ -216,6 +219,9 @@ test('CG-11: renders active direction fields when present and hides blank option
   assert.equal(findByTestId(fullTree, 'direction-unset-state'), undefined);
 
   const fullText = collectText(fullTree);
+  assert.match(fullText, /Project Context/);
+  assert.match(fullText, /Project success \| Every link resolves/);
+  assert.match(fullText, /Taste · human review \| Check the mobile layout/);
   assert.match(fullText, /\bv2\b/);
   assert.match(fullText, /Share HTTPS reference links only/);
   assert.match(fullText, /Constraints \| No file uploads over MCP/);
@@ -246,6 +252,7 @@ test('CG-11: renders active direction fields when present and hides blank option
   assert.match(minimalText, /Ship the MVP loop/);
   assert.doesNotMatch(minimalText, /Constraints/);
   assert.doesNotMatch(minimalText, /Agent instructions/);
+  assert.doesNotMatch(minimalText, /Project success|Taste/);
   assert.doesNotMatch(minimalText, /Pivot reason/);
   assert.doesNotMatch(minimalText, /Active since/);
 });

@@ -176,6 +176,10 @@ function makeProps(overrides: Partial<DirectionFormProps> = {}) {
     goal: '',
     constraints: '',
     agentInstructions: '',
+    projectSuccess: '',
+    taste: '',
+    onProjectSuccessChange: () => {},
+    onTasteChange: () => {},
     pivotReason: '',
     onGoalChange: (value) => {
       goalChanges.push(value);
@@ -245,11 +249,13 @@ test('CG-9: renders initial v0 mode, omits the pivot reason, and uses only appro
   const fullText = collectText(tree);
   assert.match(fullText, /Set project direction \(v1\)/);
   assert.match(fullText, /Draft base: v0 \(unset\)/);
-  assert.match(fullText, /Saving as v1/);
+  assert.match(fullText, /Next version v1/);
 
-  // Verify accessible Label -> TextArea pairing across the three initial fields.
+  // Verify accessible Label -> TextArea pairing across all five initial fields.
   const labels = findAll(tree, (element) => element.type === 'Label');
-  assert.equal(labels.length, 3);
+  assert.equal(labels.length, 5);
+  assert.equal(labels[3].props?.labelFor, 'direction-project-success-input');
+  assert.equal(labels[4].props?.labelFor, 'direction-taste-input');
   assert.equal(labels[0].props?.labelFor, 'direction-goal-input');
   assert.equal(findByTestId(tree, 'direction-goal-input')?.props?.id, 'direction-goal-input');
   assert.equal(labels[1].props?.labelFor, 'direction-constraints-input');
@@ -329,11 +335,11 @@ test('CG-9: requires non-blank goal always and requires non-blank pivot reason o
   const missingReasonTree = render(missingReasonState.props);
   assert.match(collectText(missingReasonTree), /Pivot project direction \(v1 to v2\)/);
   assert.match(collectText(missingReasonTree), /Draft base: v1/);
-  assert.match(collectText(missingReasonTree), /Saving as v2/);
+  assert.match(collectText(missingReasonTree), /Next version v2/);
   const reason = findByTestId(missingReasonTree, 'direction-pivot-reason-input');
   assert.equal(reason?.props?.isRequired, true);
   assert.equal(reason?.props?.id, 'direction-pivot-reason-input');
-  assert.equal(findAll(missingReasonTree, el => el.type === 'Label')[3].props?.labelFor, reason?.props?.id);
+  assert.equal(findAll(missingReasonTree, el => el.type === 'Label')[5].props?.labelFor, reason?.props?.id);
   assert.equal(findByTestId(missingReasonTree, 'direction-pivot-reason-error'), undefined);
   assert.equal(findByTestId(missingReasonTree, 'direction-submit-button')?.props?.isDisabled, true);
   triggerFormSubmit(missingReasonTree);
@@ -374,7 +380,23 @@ test('CG-9: requires non-blank goal always and requires non-blank pivot reason o
   assert.equal(validPivotState.getSubmitCalls(), 1);
 });
 
-test('CG-9: enforces trimmed character limits 2000, 4000, 4000, and 1000 across all four fields', () => {
+test('CG-9: optional success and taste checks count trimmed characters and block oversized drafts', () => {
+  for (const [field, id] of [['projectSuccess', 'project-success'], ['taste', 'taste']] as const) {
+    const limit = 'x'.repeat(2000);
+    const valid = makeProps({ goal: 'A goal', [field]: ' ' + limit + ' ' });
+    const tree = render(valid.props);
+    assert.match(collectText(findByTestId(tree, 'direction-' + id + '-helper')), /2000\/2000/);
+    assert.equal(findByTestId(tree, 'direction-submit-button')?.props?.isDisabled, false);
+    const invalid = makeProps({ goal: 'A goal', [field]: limit + 'x' });
+    const blocked = render(invalid.props);
+    assert.ok(findByTestId(blocked, 'direction-' + id + '-error'));
+    assert.equal(findByTestId(blocked, 'direction-submit-button')?.props?.isDisabled, true);
+    triggerFormSubmit(blocked);
+    assert.equal(invalid.getSubmitCalls(), 0);
+  }
+});
+
+test('CG-9: enforces limits on goal, constraints, instructions and pivot reason', () => {
   assert.equal(MAX_GOAL_LENGTH, 2000);
   assert.equal(MAX_CONSTRAINTS_LENGTH, 4000);
   assert.equal(MAX_AGENT_INSTRUCTIONS_LENGTH, 4000);
@@ -477,7 +499,7 @@ test('CG-9: enforces trimmed character limits 2000, 4000, 4000, and 1000 across 
   assert.equal(overState.getSubmitCalls(), 0);
 });
 
-test('CG-9: forwards all four controlled TextArea edits verbatim and ignores edits while saving', () => {
+test('CG-9: forwards controlled TextArea edits verbatim and ignores edits while saving', () => {
   const activeState = makeProps({ baseVersion: 1 });
   const activeTree = render(activeState.props);
 
@@ -507,6 +529,8 @@ test('CG-9: forwards all four controlled TextArea edits verbatim and ignores edi
   const savingState = makeProps({
     baseVersion: 1,
     goal: 'Locked goal',
+    onProjectSuccessChange: () => assert.fail('Success changed during save'),
+    onTasteChange: () => assert.fail('Taste changed during save'),
     pivotReason: 'Locked reason',
     saving: true,
   });
@@ -516,6 +540,8 @@ test('CG-9: forwards all four controlled TextArea edits verbatim and ignores edi
     'direction-goal-input',
     'direction-constraints-input',
     'direction-agent-instructions-input',
+    'direction-project-success-input',
+    'direction-taste-input',
     'direction-pivot-reason-input',
   ]) {
     const input = findByTestId(savingTree, testId);
@@ -536,7 +562,7 @@ test('CG-9: shows conflict versions and latest goal, retains draft, and requires
   const draftConstraints = 'Zero external storage.';
   const draftInstructions = 'Check direction before every post.';
   const draftReason = 'Aligned scope after user feedback.';
-  const latestSaved = makeDirection({ version: 4 });
+  const latestSaved = makeDirection({ version: 4, project_success: 'Links resolve', taste: 'Check readability' });
 
   const conflictState = makeProps({
     baseVersion: 3,
@@ -561,6 +587,8 @@ test('CG-9: shows conflict versions and latest goal, retains draft, and requires
   assert.match(bannerText, /Direction changed to v4 while you were editing/);
   assert.match(bannerText, /Draft base: v3/);
   assert.match(bannerText, /Latest saved: v4/);
+  assert.match(bannerText, /Links resolve/);
+  assert.match(bannerText, /Check readability/);
   assert.match(bannerText, /Active since 2026-12-18T11:30:00Z/);
   assert.match(bannerText, /Stay on Jira Cloud Free and Forge UI Kit only\./);
   assert.match(bannerText, /Read the active direction before starting any new task\./);
@@ -625,7 +653,7 @@ test('CG-9: shows conflict versions and latest goal, retains draft, and requires
   const reviewedTree = render(reviewedState.props);
   assert.equal(findByTestId(reviewedTree, 'direction-conflict-banner'), undefined);
   assert.match(collectText(findByTestId(reviewedTree, 'direction-version-context')), /Draft base: v4/);
-  assert.match(collectText(findByTestId(reviewedTree, 'direction-version-context')), /Saving as v5/);
+  assert.match(collectText(findByTestId(reviewedTree, 'direction-version-context')), /Next version v5/);
   assert.equal(findByTestId(reviewedTree, 'direction-submit-button')?.props?.isDisabled, false);
   triggerFormSubmit(reviewedTree);
   assert.equal(reviewedState.getSubmitCalls(), 1);
@@ -653,7 +681,7 @@ test('CG-9: shows conflict versions and latest goal, retains draft, and requires
   assert.doesNotMatch(sparseDetailsText, /\bnull\b/);
 });
 
-test('CG-9: surfaces save errors while preserving all four typed draft values for retry', () => {
+test('CG-9: surfaces save errors while preserving typed draft values for retry', () => {
   const typedGoal = 'Restrict steering to the single designated owner.';
   const typedConstraints = 'No extra Jira scopes.\nKeep read:jira-work only.';
   const typedInstructions = 'Check get-direction before posting handoffs.';

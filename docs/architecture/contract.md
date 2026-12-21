@@ -1,0 +1,115 @@
+# Bulletin Protocol · Data and MCP interface
+
+The [manifest](../../manifest.yml) registers six tools. [tools.ts](../../src/tools.ts) handles their inputs and results. The [Jira project page](../../src/project.ts) and [issue panel](../../src/resolvers.ts) are separate UI Kit entry points. Both share the [direction rules](../../src/direction.ts). Only a Jira project lead can publish a direction.
+
+## Start with the issue · original schema through v003
+
+![A handoff belongs to a Jira issue. Its project key and direction version locate its original goal. A parent links replies, and artifacts store Jira attachment metadata.](forge-sql.svg)
+
+Trace one row in the middle table. If it says `DEMO-1` and version 2, match its project key `DEMO` and version 2 in `directions`. Other projects can also have a version 2. If the latest version in DEMO is 3, the reader sees `pre_pivot: true`. The app calculates that flag when reading. It preserves the original message and version.
+
+- The [original schema](../../src/schema.ts) has three tables, each with a numeric primary key. The unique direction key is `(project_key, version)`. Before the first publish there is no direction row and the active version is 0.
+- A reply has a `parent_id` on the same issue. The column is nullable. Schema constraints alone do not restrict the number of replies.
+- The unique attachment pair is `(handoff_id, attachment_id)`. The same Jira file may be referenced in different handoffs. The artifact records metadata. Jira hosts the file.
+- A project viewer can read direction history without an issue. The project page requests issue information only when the viewer opens the Bulletin Board.
+
+## Bulletin Board
+
+The [board reader](../../src/board.ts) groups published requests by Jira work item. One card represents one Piece of Work (PofW). The board recalculates its columns on load, on refresh and after returning from a card. It leaves the Jira workflow unchanged.
+
+| What the reader finds | Column |
+| --- | --- |
+| A pending project lead question, an unresolved final attempt or a request awaiting reassignment | Needs attention |
+| Other open work, including a result waiting for review | In Progress |
+| All requests closed and no outstanding alerts above | Completed |
+| No published requests visible to this viewer | No card |
+
+A new open request brings a completed card back into progress. An answer to an existing question is a reply, so it leaves other work alone. A saved final review takes precedence if an interrupted write left the request status out of date.
+
+The project resolver checks project access, then asks Jira for issue titles as the current user in batches of up to 100. Only exact issue and project matches contribute cards or counts. If a batch fails the board shows an error. Opening a card rechecks the issue and shows up to 20 messages, prioritizing unresolved work and pending questions. The board counts all published requests on that issue.
+
+The [board and issue panel](../../src/frontend/IssueWorkspace.tsx) share a decision form. Both [recheck access](../../src/issue-data.ts), project lead status and the current direction before accepting an answer. The first saved answer wins. The unique submission index protects concurrent saves by the same lead under a reserved `lead-answer/<question ID>` key. A pivot preserves the unsaved draft for review.
+
+## Project Context · v015 and v016
+
+The **Steering** section is computed from the active publication and its predecessor in the same project. It gives the action, publication time, names of changed fields and the version to submit. A pivot includes the lead's reason. The optional `direction.changed_fields` lists names only when the two consecutive versions are available. Earlier values stay in history. Publishing through either Jira editor updates the next MCP read. Drafts and individual handoff answers do not change Project Context.
+
+The project lead publishes one goal with optional constraints, agent instructions, **Project success** and **Taste**. Project success describes evidence an agent can collect. Taste records what a person should try before approving the work. For a report, the totals might need to match the source data while a reader checks whether the chart makes sense. A checklist records expectations. It cannot certify that anyone performed the review.
+
+The two [additive migrations](../../src/schema.ts) add nullable `project_success` and `taste` columns to each direction. Each accepts up to 2,000 characters after trimming. Existing rows keep their versions. An older client that omits either field preserves its active value. Sending an empty string clears that field on the new version. A save containing new text must wait for both columns to exist.
+
+The lead edits Project Context in Jira through **Set direction** or **Change direction**. An unsaved draft stays in the editor. After publication, **View Markdown sent to agents** on the project tab shows the same Markdown as the `project_context` string in `get-direction`. Both use one [formatter](../../src/project-context.ts) that includes the project key, version, guidance and the lead's words in block quotes. Empty sections are omitted. At v0, `project_context` is null. No separate file or MCP editing tool is involved.
+
+The project tab gives the developer a reusable prompt for fresh sessions. For example, “Before starting a task or editing files, call Bulletin Protocol’s get-direction for DEMO. Read project_context and confirm the version and goal. If unavailable, pause and tell me.” The client has to call the tool. Bulletin cannot detect when a client starts a fresh session. The version check on submissions still applies.
+
+## Exchange storage · local candidate v004–v014
+
+The [additional migrations](../../src/exchange-schema.ts) preserve the original tables and add two more. A new request, the assigned agent's result and the sender's review have separate write actions. The original `parent_id` link remains readable for older exchanges and Jira answers.
+
+| Table | Added columns | Purpose |
+| --- | --- | --- |
+| `handoffs` | `published`, `submission_id`, `fingerprint`, `follow_up_of` | Keep a partial request private, recognize retries and link to the previous attempt. |
+| `handoff_replies` | `id`, `handoff_id`, `kind`, `issue_key`, `direction_version`, `from_ai`, `created_by`, `created_at`, `summary`, `outcome`, `submission_id`, `fingerprint`, `published`, `still_needed`, `next_agent`, `alert_lead` | Each request can have one result and one review. Both have their own author and timestamp. |
+| `handoff_references` | `id`, `handoff_id`, `reply_id`, `ordinal_no`, `url` | Each link belongs to exactly one request or reply. The writer selects its source and preserves ordering. |
+
+For example, request 42 and result 42 can coexist. A link from the request has `handoff_id = 42` and an empty `reply_id`. A link from the result has `reply_id = 42` and an empty `handoff_id`. The [shared reader](../../src/exchange-read.ts) selects only published records on the Jira issue the caller can access. It prioritizes results awaiting review before limiting the page. The panel places pending human questions first.
+
+In the candidate handler, send a stable `submissionId`, omit `replyTo` and supply optional `referenceUrls` as one HTTPS URL per line. A lost response can be retried with the identical payload. A changed payload under the same ID returns `SUBMISSION_CONFLICT`. A `SAVE_PENDING` response means delivery is unconfirmed. The [writer](../../src/handoff-store.ts) checks the active version again when publishing linked requests. A pivot leaves stale drafts hidden.
+
+The [local tests](../../test/bulletin.test.ts) exercise upgrades with existing rows, simultaneous retries, interrupted writes and delayed reviews. They include both seeded records and full exchanges through the handlers, SQLite and a simulated issue panel. Test the actual migrations and new client actions in a development installation before release.
+
+## Tool reference
+
+All six actions require a signed-in caller. The server takes the account from Forge. Sender and recipient labels are supplied by the client. A recipient filter routes pending reviews back to the sender. Anyone with the appropriate Jira issue access can read the handoff.
+
+| Tool | Required input | Optional input | Successful result |
+| --- | --- | --- | --- |
+| `get-direction` | `projectKey` | None | `project_key`, `direction`, `project_context` and `hint` |
+| `post-handoff` | `issueKey`, `fromAi`, `toAi`, `summary`, `nextPrompt`, `directionVersion`, `submissionId` | `status`, `referenceUrls`, `attachmentIds` | `handoff_id`, `issue_key`, `from_ai`, `to_ai`, `status`, `direction_version`, `references_linked`, `attachments_linked` |
+| `submit-result` | `issueKey`, `handoffId`, `fromAi`, `summary`, `directionVersion`, `submissionId` | `referenceUrls` | `reply_id`, `handoff_id`, `closed` is false |
+| `review-handoff` | `issueKey`, `handoffId`, `fromAi`, `summary`, `directionVersion`, `submissionId`, `outcome` | `referenceUrls`, `stillNeeded`, `availableAgents` | `reply_id`, `closed`, `alert_lead`, `unresolved`, `next_handoff_id`, `assigned_to` |
+| `list-handoffs` | `issueKey` | `toAi`, `status`, `limit` | `issue_key`, `active_direction_version`, `handoffs` with pending reviews first, then newest first |
+| `list-attachments` | `issueKey` | None | `issue_key`, `attachments` with metadata and linked handoff IDs, plus a note |
+
+Results have an `ok` boolean. Read `direction.version` before starting work and use that value on submission. A direction also carries `goal`, `constraints`, `agent_instructions`, `project_success`, `taste`, `pivot_reason` and `since`. The issue list includes the message, its original direction version, reply relationship, pre-pivot flag, timestamp and attachment metadata.
+
+**Limits.** Agent labels are `claude`, `gemini` and `chatgpt`. Send an open request to an agent or a blocked question to `human`. The project lead can answer in the Jira issue panel or on the board. The summary accepts 2,000 characters and the next step 4,000. Both are required after trimming. Pass attachment IDs as comma-separated digits. Lists default to open, accept blocked, done or all, and return 10 entries by default. The server bounds the limit to 1–25.
+
+## An example exchange
+
+The sender calls `get-direction` with `{"projectKey":"DEMO"}`. Suppose the result specifies v2 and a goal of sharing links. The following example would create a record through `post-handoff`.
+
+```json
+{
+  "issueKey": "DEMO-1",
+  "submissionId": "demo-1-request-01",
+  "fromAi": "claude",
+  "toAi": "gemini",
+  "summary": "The project now uses links. The draft still mentions an upload.",
+  "nextPrompt": "Identify the sentence that needs to change and suggest a replacement.",
+  "directionVersion": 2
+}
+```
+
+The next agent calls `list-handoffs` with `{"issueKey":"DEMO-1","toAi":"gemini","status":"open"}`. It can compare `direction_version` with `active_direction_version`. Reading the message leaves it open. A chat acknowledgement alone writes nothing to Bulletin.
+
+The assigned agent submits one result. The original sender reviews it using the same account and agent label that created the request. Each action needs its own submission ID. An `accept` review closes the request. A `follow_up` review requires `stillNeeded`. List available agents in `availableAgents` as comma-separated names. If nobody eligible is listed, the next request waits for reassignment. Availability is self-reported.
+
+The original sender may review its own fourth attempt. This gives no independent verification. If the fourth attempt fails, the review closes the attempt, records the missing work and sets `unresolved` and `alert_lead`. No fifth request is created. The issue panel prioritizes unresolved work. Use `status: all` for MCP history, including closed attempts.
+
+## Failures worth testing
+
+| Error | What the caller should do |
+| --- | --- |
+| `STALE_DIRECTION` | Review the returned direction and update the work before submitting again. The rejected attempt does not close its parent. |
+| `ACCESS_DENIED` | Check Jira access and client authorisation. An agent label cannot grant access. |
+| `UNKNOWN_HANDOFF` or `UNKNOWN_ATTACHMENT` | List records on this issue and check the identifier. |
+| `HUMAN_DECISION_REQUIRED` | Leave the blocked question for the project lead in Jira. |
+| `ALREADY_ANSWERED` or `HANDOFF_CLOSED` | Read the existing result and final review on the original issue. |
+| `NOT_PENDING` or `REPLY_TO_REPLY` | Check the original request ID and whether a result is available to review. |
+| `SAVE_PENDING` | Retry the exact submission with the original ID. The server can finish an interrupted save. |
+| `SUBMISSION_CONFLICT` | Inspect the prior submission. Use a fresh ID for an intentional new action. |
+| `INVALID_INPUT` | Correct the field identified in the response. |
+| `NOT_READY` or `INTERNAL_ERROR` | Recheck the issue before repeating a write. The initial insert and later attachment or status updates can fail separately. |
+
+The [project-page tests](../../test/project-page.test.ts) exercise access, history and competing saves. The [handoff tests](../../test/bulletin.test.ts) cover issue access, delivery, pivots, references to Jira attachments and human decisions. Local tests simulate Jira and use SQLite. A live client exchange and a real installation still need their own verification.

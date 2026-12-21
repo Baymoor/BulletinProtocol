@@ -42,6 +42,7 @@ test('CG-9: keep a real editor draft through a pivot, duplicate click and failed
   const control = (testId: string) => screen.root.findByProps({ testId }).props;
   const draft = {
     goal: 'Share documentation', constraints: 'Public links', 'agent-instructions': 'Verify access',
+    'project-success': 'Everyone can open the link', taste: 'Try the example manually',
     'pivot-reason': 'Clarify scope',
   };
   const input = (field: string) => control('direction-' + field + '-input');

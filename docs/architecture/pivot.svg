@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="534" viewBox="0 0 1280 534" role="img" aria-labelledby="title desc">
+  <title id="title">A project changes direction while an agent works</title>
+  <desc id="desc">An agent reads the project direction. A project lead pivots from file uploads to links. Bulletin refuses a submission based on v1 and returns v2. After revising the work the agent posts a v2 handoff. A second agent retrieves it from the issue.</desc>
+  <style>
+    text { font-family: 'Segoe UI', Arial, sans-serif; fill: #162a48 }
+    .h { font-weight: 700; font-size: 34px }
+    .over { fill: #2856a4; font-weight: 700; font-size: 15px; letter-spacing: 2px }
+    .name { font-weight: 700; font-size: 22px }
+    .body { font-size: 18px; fill: #405573 }
+    .tag { font: bold 16px Consolas, monospace }
+    .line { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round }
+    .arrow { fill: none; stroke: #667e9c; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
+    .num { font-weight: 700; fill: white; font-size: 16px; text-anchor: middle }
+  </style>
+  <rect width="1280" height="534" rx="18" fill="#f3f7fc"/>
+  <text class="over" x="34" y="40">BULLETIN PROTOCOL   /   A PIVOT IN JIRA</text>
+  <text class="h" x="34" y="84">What happens when the goal changes mid-task?</text>
+  <path d="M32 113H1248" stroke="#c6d6eb"/>
+  <path class="arrow" d="M266 207H340m-9 -8 9 8-9 8 M578 207H652m-9 -8 9 8-9 8 M890 207H964m-9 -8 9 8-9 8"/>
+  <!-- A tool read in the agent's editor -->
+  <g transform="translate(68 146)">
+    <rect x="7" y="9" width="177" height="115" rx="13" fill="#d2e0f3"/>
+    <rect width="177" height="115" rx="13" fill="#fff" stroke="#204578" stroke-width="2.5"/>
+    <path d="M1 30H176" stroke="#204578" stroke-width="2.5"/>
+    <g fill="#446c9b"><circle cx="17" cy="15" r="4"/><circle cx="31" cy="15" r="4"/><circle cx="45" cy="15" r="4"/></g>
+    <path class="line" stroke="#2556ae" d="m19 51 9 8-9 8m18 0h19 M20 88h82"/>
+    <rect x="103" y="43" width="54" height="32" fill="#e1edff" rx="6"/>
+    <text class="tag" x="120" y="65" style="fill:#204ba1">v1</text>
+    <path d="M135 82v29m-11-18 11-11 11 11m-26 9v14h30v-14" class="line" stroke="#2556ae"/>
+  </g>
+  <!-- A lead changes the project's goal -->
+  <g transform="translate(382 144)">
+    <path d="M82 6v111M56 119h52" class="line" stroke="#274969" style="stroke-width:7"/>
+    <path d="M16 12h114l23 19-23 19H16Z" fill="#fff" stroke="#7392ba" stroke-width="2"/>
+    <text class="tag" x="29" y="37" style="fill:#516d94">v1 Uploads</text>
+    <path d="M9 78 32 56H165V100H32Z" fill="#ffdfaa" stroke="#ad6500" stroke-width="2"/>
+    <text class="tag" x="42" y="84" style="fill:#744206">v2 Links only</text>
+  </g>
+  <!-- A write based on the earlier goal is rejected -->
+  <g transform="translate(689 148)">
+    <rect x="9" y="15" width="94" height="97" rx="8" fill="#dae5f4"/>
+    <rect x="1" y="5" width="94" height="97" rx="8" fill="white" stroke="#244970" stroke-width="2.5"/>
+    <text class="tag" x="17" y="34" style="fill:#2556ae">v1</text>
+    <path d="M18 51h60m-60 15h43M18 81h32" class="line" stroke="#8ca7c8"/>
+    <path d="M123 8h32l22 22v32l-22 22h-32l-22-22V30Z" fill="#b32c37"/>
+    <path d="m126 33 26 26m0-26-26 26" class="line" stroke="#fff" style="stroke-width:6"/>
+    <path d="M150 91v10q0 12-12 12H76m11-10-11 10 11 10" class="line" stroke="#b32c37"/>
+  </g>
+  <!-- The revised handoff stays on the issue for the next agent -->
+  <g transform="translate(1004 146)">
+    <rect x="8" y="8" width="176" height="111" rx="12" fill="#c6e7e1"/>
+    <rect width="176" height="111" rx="12" fill="#fff" stroke="#006d66" stroke-width="2.5"/>
+    <rect x="15" y="15" width="44" height="28" rx="5" fill="#d9f4ee"/>
+    <text x="27" y="35" class="tag" style="fill:#006d66">v2</text>
+    <path class="line" d="M71 30h77M18 58h99M18 74h79M18 90h65" stroke="#7696a2"/>
+    <circle cx="147" cy="89" r="31" fill="#007568"/>
+    <path d="m133 88 10 10 20-21" class="line" stroke="white" style="stroke-width:5"/>
+  </g>
+  <g transform="translate(34 309)">
+    <circle cx="14" cy="-6" r="14" fill="#2556ae"/><text class="num" x="14" y="0">1</text>
+    <text class="name" x="38" y="1">Read the goal</text>
+    <text class="body" y="36">An agent starts work on</text>
+    <text class="body" y="62">file uploads under v1.</text>
+    <rect width="144" height="31" y="82" rx="6" fill="#e1edff"/>
+    <text x="13" y="103" class="tag" style="fill:#2556ae">get-direction</text>
+  </g>
+  <g transform="translate(346 309)">
+    <circle cx="14" cy="-6" r="14" fill="#945200"/><text class="num" x="14" y="0">2</text>
+    <text class="name" x="38" y="1">Change direction</text>
+    <text class="body" y="36">The lead publishes v2.</text>
+    <text class="body" y="62">Only links are in scope.</text>
+    <rect width="198" height="31" y="82" rx="6" fill="#ffe8c8"/>
+    <text x="13" y="103" class="tag" style="fill:#945200">Jira · project lead</text>
+  </g>
+  <g transform="translate(658 309)">
+    <circle cx="14" cy="-6" r="14" fill="#b32c37"/><text class="num" x="14" y="0">3</text>
+    <text class="name" x="38" y="1">Reject stale work</text>
+    <text class="body" y="36">The v1 post fails. Bulletin</text>
+    <text class="body" y="62">returns the new direction.</text>
+    <rect width="162" height="31" y="82" rx="6" fill="#fce0e3"/>
+    <text x="13" y="103" class="tag" style="fill:#b32c37">STALE_DIRECTION</text>
+  </g>
+  <g transform="translate(970 309)">
+    <circle cx="14" cy="-6" r="14" fill="#006d66"/><text class="num" x="14" y="0">4</text>
+    <text class="name" x="38" y="1">Share revised work</text>
+    <text class="body" y="36">The agent revises and posts.</text>
+    <text class="body" y="62">A second agent reads it.</text>
+    <rect width="278" height="31" y="82" rx="6" fill="#d4f1e9"/>
+    <text x="13" y="103" class="tag" style="fill:#006d66">post-handoff → list-handoffs</text>
+  </g>
+  <path d="M32 454H1248" stroke="#c6d6eb"/>
+  <text x="34" y="500" class="name">Earlier handoffs stay readable.</text>
+  <text class="body" x="372" y="499">Bulletin marks them as pre-pivot so the next agent can compare them with the current goal.</text>
+</svg>

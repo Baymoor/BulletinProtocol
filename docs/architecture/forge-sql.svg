@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="832" viewBox="0 0 1280 832" role="img" aria-labelledby="title desc">
+  <title id="title">Bulletin Protocol · Forge SQL relationships</title>
+  <desc id="desc">Handoffs link to a direction by project and version. A reply points to its parent on the same Jira issue. Each artifact belongs to one handoff. Version zero has no saved direction.</desc>
+  <style>
+    text { font-family: 'Segoe UI', Arial, sans-serif; fill: #162a48 }
+    .h { font-size: 34px; font-weight: 700 }
+    .over { font-size: 15px; letter-spacing: 2px; font-weight: 700; fill: #2856a4 }
+    .sub { font-size: 19px; fill: #455976 }
+    .table { font: bold 24px Consolas, monospace; fill: white }
+    .field { font: 18px Consolas, monospace }
+    .type { font: 14px Consolas, monospace; text-anchor: end; fill: #546882 }
+    .anno { font-size: 16px; font-weight: 600 }
+    .card { fill: white; stroke: #c7d4e5; stroke-width: 1.5 }
+    .rel { stroke: #455976; fill: none; stroke-width: 2.5; stroke-linejoin: round }
+    .num { font: bold 17px Consolas, monospace; text-anchor: middle; fill: #263d5a }
+    .note { font-size: 17px; fill: #384e6e }
+  </style>
+  <rect width="1280" height="832" rx="18" fill="#f3f7fc"/>
+  <text class="over" x="30" y="39">BULLETIN PROTOCOL   /   FORGE SQL</text>
+  <text class="h" x="30" y="85">How a handoff keeps its context</text>
+  <text class="sub" x="30" y="120">Jira owns projects, issues and files. Bulletin stores direction history, handoffs and attachment metadata.</text>
+  <g transform="translate(26 160)">
+    <rect class="card" width="344" height="403" rx="14"/>
+    <path d="M0 14 Q0 0 14 0 H330 Q344 0 344 14 V58 H0Z" fill="#2556ae"/>
+    <text class="table" x="17" y="38">directions</text>
+    <rect x="1" y="98" width="342" height="64" fill="#e1edff"/>
+    <text class="field" x="17" y="88">id</text><text class="type" x="329" y="88">BIGINT · PK</text>
+    <text class="field" x="17" y="120">project_key</text><text class="type" x="329" y="120">VARCHAR</text>
+    <text class="field" x="17" y="152">version</text><text class="type" x="329" y="152">INT</text>
+    <text class="field" x="17" y="184">goal</text><text class="type" x="329" y="184">VARCHAR</text>
+    <text class="field" x="17" y="216">constraints_text</text><text class="type" x="329" y="216">VARCHAR</text>
+    <text class="field" x="17" y="248">agent_instructions</text><text class="type" x="329" y="248">VARCHAR</text>
+    <text class="field" x="17" y="280">pivot_reason</text><text class="type" x="329" y="280">VARCHAR</text>
+    <text class="field" x="17" y="312">created_by</text><text class="type" x="329" y="312">VARCHAR</text>
+    <text class="field" x="17" y="344">created_at</text><text class="type" x="329" y="344">DATETIME</text>
+    <path d="M0 357h344" stroke="#d7e1ed"/>
+    <text class="anno" x="17" y="386">Unique per project and version</text>
+  </g>
+  <g transform="translate(458 160)">
+    <rect class="card" width="364" height="499" rx="14"/>
+    <path d="M0 14 Q0 0 14 0 H350 Q364 0 364 14 V58 H0Z" fill="#132f52"/>
+    <text class="table" x="17" y="38">handoffs</text>
+    <rect x="1" y="98" width="362" height="64" fill="#e1edff"/>
+    <rect x="1" y="66" width="362" height="32" fill="#d9f4ee"/>\n    <rect x="1" y="194" width="362" height="32" fill="#fff0d7"/>
+    <text class="field" x="17" y="88">id</text><text class="type" x="349" y="88">BIGINT · PK</text>
+    <text class="field" x="17" y="120">project_key</text><text class="type" x="349" y="120">VARCHAR</text>
+    <text class="field" x="17" y="152">direction_version</text><text class="type" x="349" y="152">INT</text>
+    <text class="field" x="17" y="184">issue_key</text><text class="type" x="349" y="184">VARCHAR</text>
+    <text class="field" x="17" y="216">parent_id</text><text class="type" x="349" y="216">BIGINT</text>
+    <text class="field" x="17" y="248">from_ai</text><text class="type" x="349" y="248">VARCHAR</text>
+    <text class="field" x="17" y="280">to_ai</text><text class="type" x="349" y="280">VARCHAR</text>
+    <text class="field" x="17" y="312">summary</text><text class="type" x="349" y="312">VARCHAR</text>
+    <text class="field" x="17" y="344">next_prompt</text><text class="type" x="349" y="344">VARCHAR</text>
+    <text class="field" x="17" y="376">status</text><text class="type" x="349" y="376">VARCHAR</text>
+    <text class="field" x="17" y="408">created_by</text><text class="type" x="349" y="408">VARCHAR</text>
+    <text class="field" x="17" y="440">created_at</text><text class="type" x="349" y="440">DATETIME</text>
+    <path d="M0 453h364" stroke="#d7e1ed"/>
+    <text class="anno" x="17" y="482">Each row belongs to one Jira issue</text>
+  </g>
+  <g transform="translate(910 160)">
+    <rect class="card" width="344" height="371" rx="14"/>
+    <path d="M0 14 Q0 0 14 0 H330 Q344 0 344 14 V58 H0Z" fill="#006d66"/>
+    <text class="table" x="17" y="38">artifacts</text>
+    <rect x="1" y="98" width="342" height="32" fill="#d9f4ee"/>
+    <text class="field" x="17" y="88">id</text><text class="type" x="329" y="88">BIGINT · PK</text>
+    <text class="field" x="17" y="120">handoff_id</text><text class="type" x="329" y="120">BIGINT</text>
+    <text class="field" x="17" y="152">issue_key</text><text class="type" x="329" y="152">VARCHAR</text>
+    <text class="field" x="17" y="184">attachment_id</text><text class="type" x="329" y="184">VARCHAR</text>
+    <text class="field" x="17" y="216">filename</text><text class="type" x="329" y="216">VARCHAR</text>
+    <text class="field" x="17" y="248">mime_type</text><text class="type" x="329" y="248">VARCHAR</text>
+    <text class="field" x="17" y="280">size_bytes</text><text class="type" x="329" y="280">BIGINT</text>
+    <text class="field" x="17" y="312">created_at</text><text class="type" x="329" y="312">DATETIME</text>
+    <path d="M0 325h344" stroke="#d7e1ed"/>
+    <text class="anno" x="17" y="354">Unique per handoff and attachment</text>
+  </g>
+  <path class="rel" d="M370 290H458 M822 242H867V274H910"/>
+  <text class="num" x="393" y="277">0..1</text>
+  <text class="num" x="435" y="315">0..*</text>
+  <text class="num" x="843" y="228">1</text>
+  <text class="num" x="886" y="300">0..*</text>
+  <path d="M458 370H414V626H222" stroke="#a96510" fill="none" stroke-width="2.5" stroke-dasharray="6 4"/>
+  <circle cx="458" cy="370" r="5" fill="#a96510"/>
+  <rect x="26" y="592" width="344" height="67" rx="11" fill="#fff0d7" stroke="#efcc97"/>
+  <text x="43" y="619" class="anno">A reply points to its parent</text>
+  <text x="43" y="644" class="note">parent_id → handoffs.id</text>
+  <text x="910" y="575" class="anno">Reading the links</text>
+  <text x="910" y="606" class="note">0..1   Zero or one direction</text>
+  <text x="910" y="633" class="note">0..*   Zero or many records</text>
+  <text x="910" y="660" class="note">1        Exactly one handoff</text>
+  <path d="M26 697H1254" stroke="#bfcede"/>
+  <text class="over" x="30" y="733">HOW TO READ A VERSION</text>
+  <text class="sub" x="30" y="771">Match both blue fields. Version 0 means no saved direction. A later pivot preserves the original handoff.</text>
+  <text class="note" x="30" y="805">PK = primary key. The app checks these logical links. The schema declares no foreign keys.</text>
+</svg>

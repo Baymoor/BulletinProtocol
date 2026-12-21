@@ -9,7 +9,7 @@
 //   and keeps unit tests deterministic.
 // - Validation mirrors the Forge SQL directions table in src/schema.ts
 //   (goal VARCHAR(2000), constraints_text VARCHAR(4000), agent_instructions VARCHAR(4000),
-//   pivot_reason VARCHAR(1000)) using trimmed character counts.
+//   project_success and taste VARCHAR(2000), pivot_reason VARCHAR(1000)) using trimmed counts.
 // - Pivot reason is hidden when setting the initial direction (v0 to v1) and required on
 //   every subsequent pivot (baseVersion > 0).
 // - Optimistic conflict handling: when conflict is present, the form shows both the draft's
@@ -52,10 +52,14 @@ export interface DirectionFormProps {
   goal: string;
   constraints: string;
   agentInstructions: string;
+  projectSuccess: string;
+  taste: string;
   pivotReason: string;
   onGoalChange: (value: string) => void;
   onConstraintsChange: (value: string) => void;
   onAgentInstructionsChange: (value: string) => void;
+  onProjectSuccessChange: (value: string) => void;
+  onTasteChange: (value: string) => void;
   onPivotReasonChange: (value: string) => void;
   saving: boolean;
   error: string | null;
@@ -75,6 +79,8 @@ export interface DirectionValidation {
   goalError: string | null;
   constraintsError: string | null;
   agentInstructionsError: string | null;
+  projectSuccessError: string | null;
+  tasteError: string | null;
   pivotReasonError: string | null;
   valid: boolean;
 }
@@ -110,7 +116,7 @@ function readEventValue(event: { target?: { value?: unknown } } | undefined): st
   return typeof event?.target?.value === 'string' ? event.target.value : '';
 }
 
-// Validate all four controlled fields against trimmed required and max-length rules.
+// Validate the controlled fields against trimmed required and max-length rules.
 // Untouched empty strings ('') on required fields make valid=false (blocking submit) without
 // showing an inline red error immediately; whitespace-only input ('   ') shows an explicit
 // blank-input ErrorMessage, and exceeding a limit shows an explicit character-limit ErrorMessage.
@@ -119,7 +125,9 @@ export function validateDirectionInput(
   goal: string,
   constraints: string,
   agentInstructions: string,
-  pivotReason: string
+  pivotReason: string,
+  projectSuccess = '',
+  taste = ''
 ): DirectionValidation {
   const isPivot = baseVersion > 0;
   const goalTrimmed = goal.trim();
@@ -151,7 +159,13 @@ export function validateDirectionInput(
     pivotReasonError = `Pivot reason must be ${MAX_PIVOT_REASON_LENGTH} characters or fewer (currently ${pivotReasonTrimmed.length}).`;
   }
 
+  const projectSuccessError = projectSuccess.trim().length > DIRECTION_LIMITS.projectSuccess
+    ? `Project success must be ${DIRECTION_LIMITS.projectSuccess} characters or fewer.` : null;
+  const tasteError = taste.trim().length > DIRECTION_LIMITS.taste
+    ? `Taste must be ${DIRECTION_LIMITS.taste} characters or fewer.` : null;
+
   const valid =
+    !projectSuccessError && !tasteError &&
     goalTrimmed.length > 0 &&
     goalTrimmed.length <= MAX_GOAL_LENGTH &&
     constraintsTrimmed.length <= MAX_CONSTRAINTS_LENGTH &&
@@ -168,6 +182,8 @@ export function validateDirectionInput(
     goalError,
     constraintsError,
     agentInstructionsError,
+    projectSuccessError,
+    tasteError,
     pivotReasonError,
     valid,
   };
@@ -179,10 +195,14 @@ function DirectionForm({
   goal,
   constraints,
   agentInstructions,
+  projectSuccess,
+  taste,
   pivotReason,
   onGoalChange,
   onConstraintsChange,
   onAgentInstructionsChange,
+  onProjectSuccessChange,
+  onTasteChange,
   onPivotReasonChange,
   saving,
   error,
@@ -196,7 +216,9 @@ function DirectionForm({
     goal,
     constraints,
     agentInstructions,
-    pivotReason
+    pivotReason,
+    projectSuccess,
+    taste
   );
   const isPivot = validation.isPivot;
   const targetVersion = baseVersion >= 0 ? baseVersion + 1 : 1;
@@ -219,6 +241,20 @@ function DirectionForm({
   const constraintsFieldId = 'direction-constraints-input';
   const agentInstructionsFieldId = 'direction-agent-instructions-input';
   const pivotReasonFieldId = 'direction-pivot-reason-input';
+  const checks = [
+    {
+      name: 'projectSuccess', id: 'direction-project-success', label: 'Project success',
+      question: 'What does success look like to you?',
+      value: projectSuccess, onChange: onProjectSuccessChange, error: validation.projectSuccessError,
+      latest: nonEmpty(conflict?.project_success),
+    },
+    {
+      name: 'taste', id: 'direction-taste', label: 'Taste',
+      question: 'What must a person test or try before approving the work?',
+      value: taste, onChange: onTasteChange, error: validation.tasteError,
+      latest: nonEmpty(conflict?.taste),
+    },
+  ] as const;
 
   const handleSubmit = () => {
     if (!canSubmit) return;
@@ -260,8 +296,8 @@ function DirectionForm({
     : `Set project direction (v${targetVersion})`;
 
   const headerDescription = isPivot
-    ? 'Update the shared direction and explain why it changed. Previous versions remain in history. Required fields are marked with *.'
-    : 'Define the initial shared direction for AI agents in this project. Required fields are marked with *.';
+    ? 'Saving publishes a new version of Project Context. Explain what changed. Previous versions remain in history. Required fields are marked with *.'
+    : 'Saving publishes Project Context for agents to read through get-direction. Required fields are marked with *.';
 
   const submitLabel = saving
     ? 'Saving...'
@@ -289,7 +325,7 @@ function DirectionForm({
                 {isPivot ? `Draft base: v${baseVersion}` : 'Draft base: v0 (unset)'}
               </Lozenge>
               <Lozenge appearance={isPivot ? 'moved' : 'inprogress'}>
-                Saving as v{targetVersion}
+                {saving ? 'Saving as' : 'Next version'} v{targetVersion}
               </Lozenge>
             </Inline>
 
@@ -348,6 +384,15 @@ function DirectionForm({
                         </Stack>
                       )}
 
+                      {checks.map(check => check.latest && (
+                        <Stack key={check.name} space="space.025">
+                          <Text size="small" weight="semibold" color="color.text.subtle">
+                            Latest {check.label.toLowerCase()}
+                          </Text>
+                          <Text>{check.latest}</Text>
+                        </Stack>
+                      ))}
+
                       {conflictPivotReason && (
                         <Stack space="space.025">
                           <Text size="small" weight="semibold" color="color.text.subtle">
@@ -398,7 +443,7 @@ function DirectionForm({
                 isInvalid={validation.goalError !== null}
                 aria-invalid={validation.goalError !== null}
                 minimumRows={3}
-                placeholder="State the single shared project goal all AI agents should follow."
+                placeholder="What should change for the person using this project?"
                 testId="direction-goal-input"
               />
               {validation.goalError ? (
@@ -463,6 +508,31 @@ function DirectionForm({
                 </HelperMessage>
               )}
             </Stack>
+
+            {checks.map(check => (
+              <Stack key={check.name} space="space.050">
+                <Label labelFor={check.id + '-input'}>{check.label} (optional)</Label>
+                <Text size="small">{check.question}</Text>
+                <TextArea
+                  id={check.id + '-input'}
+                  name={check.name}
+                  value={check.value}
+                  onChange={event => { if (!saving) check.onChange(readEventValue(event)); }}
+                  isDisabled={saving}
+                  isInvalid={Boolean(check.error)}
+                  aria-invalid={Boolean(check.error)}
+                  minimumRows={2}
+                  testId={check.id + '-input'}
+                />
+                {check.error ? (
+                  <ErrorMessage testId={check.id + '-error'}>{check.error}</ErrorMessage>
+                ) : (
+                  <HelperMessage testId={check.id + '-helper'}>
+                    {check.value.trim().length}/{DIRECTION_LIMITS[check.name]} characters.
+                  </HelperMessage>
+                )}
+              </Stack>
+            ))}
 
             {/* There is no previous goal to explain on the first save. */}
             {isPivot && (
