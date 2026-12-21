@@ -199,7 +199,7 @@ test('AgentSetup helpers: derive v0/published snapshots, read-only prompt, and s
   assert.match(validWritePrompt, /Do not include secrets/);
 });
 
-test('AgentSetup UI: supports out-of-order steps, dismissal, permanent Set up agents reopen, and no false connected badge', async () => {
+test('AgentSetup UI: starts closed and preserves checkmarks when the same button collapses and reopens it', async () => {
   const ui = await mountSetup({
     projectKey: 'EIA',
     direction: PUBLISHED_DIRECTION,
@@ -208,8 +208,13 @@ test('AgentSetup UI: supports out-of-order steps, dismissal, permanent Set up ag
 
   try {
     assertOnlyProjectPageUiKit(ui.screen.root);
+    assert.equal(ui.count('agent-setup'), 0);
+    assert.equal(collectNodeText(ui.screen.root), 'Set up agents');
+    assert.equal(ui.byId('agent-setup-toggle').props.iconBefore, 'chevron-right');
+    await ui.click('agent-setup-toggle');
     assert.equal(ui.count('agent-setup'), 1);
-    assert.equal(ui.count('agent-setup-dismissed'), 0);
+    assert.equal(collectNodeText(ui.byId('agent-setup-toggle')), 'Hide agent setup');
+    assert.equal(ui.byId('agent-setup-toggle').props.iconBefore, 'chevron-down');
     assert.equal(ui.count('agent-setup-write-warning'), 0, 'Optional write section must stay collapsed by default');
 
     const initialText = collectNodeText(ui.screen.root);
@@ -228,15 +233,13 @@ test('AgentSetup UI: supports out-of-order steps, dismissal, permanent Set up ag
     assert.match(collectNodeText(ui.screen.root), /1 of 3 checked/);
 
     // Dismiss the checklist and confirm the permanent "Set up agents" control stays visible.
-    await ui.click('agent-setup-dismiss');
+    await ui.click('agent-setup-toggle');
     assert.equal(ui.count('agent-setup'), 0);
-    assert.equal(ui.count('agent-setup-dismissed'), 1);
-    assert.equal(collectNodeText(ui.byId('agent-setup-open')), 'Set up agents');
+    assert.equal(collectNodeText(ui.screen.root), 'Set up agents');
 
     // Reopen via the permanent control and verify personal marks stayed intact.
-    await ui.click('agent-setup-open');
+    await ui.click('agent-setup-toggle');
     assert.equal(ui.count('agent-setup'), 1);
-    assert.equal(ui.count('agent-setup-dismissed'), 0);
     assert.match(collectNodeText(ui.screen.root), /1 of 3 checked/);
     assert.equal(collectNodeText(ui.byId('agent-setup-toggle-verify-read')), 'Mark unchecked');
   } finally {
@@ -253,6 +256,7 @@ test('AgentSetup UI: adding a second agent reuses read-only verification without
   });
 
   try {
+    await ui.click('agent-setup-toggle');
     // Complete all three core steps for Agent 1.
     await ui.click('agent-setup-toggle-context');
     await ui.click('agent-setup-toggle-connect');
@@ -260,8 +264,8 @@ test('AgentSetup UI: adding a second agent reuses read-only verification without
     assert.match(collectNodeText(ui.screen.root), /3 of 3 checked/);
 
     // Dismiss, then reopen later to add a second AI agent.
-    await ui.click('agent-setup-dismiss');
-    await ui.click('agent-setup-open');
+    await ui.click('agent-setup-toggle');
+    await ui.click('agent-setup-toggle');
     await ui.click('agent-setup-another-agent');
 
     // Step 1 (Project Context) remains checked; agent-specific steps reset cleanly to unchecked.
@@ -299,6 +303,7 @@ test('AgentSetup UI: preserves v0 and published states for both leads and non-le
   });
 
   try {
+    await viewerUi.click('agent-setup-toggle');
     assertOnlyProjectPageUiKit(viewerUi.screen.root);
     const step1Text = collectNodeText(viewerUi.byId('agent-setup-step-context'));
     assert.match(step1Text, /v0 \(unset\)/);
@@ -326,6 +331,7 @@ test('AgentSetup UI: preserves v0 and published states for both leads and non-le
   });
 
   try {
+    await leadUi.click('agent-setup-toggle');
     const v0Step1 = collectNodeText(leadUi.byId('agent-setup-step-context'));
     assert.match(v0Step1, /Set direction/);
     assert.match(v0Step1, /project success, and taste/i);
@@ -370,6 +376,7 @@ test('AgentSetup UI: optional advanced write check warns about records/board car
   try {
     assertOnlyProjectPageUiKit(ui.screen.root);
 
+    await ui.click('agent-setup-toggle');
     // Non-lead viewer on published v2 sees active Project Context without lead-only edit wording.
     const publishedViewerStep1 = collectNodeText(ui.byId('agent-setup-step-context'));
     assert.match(publishedViewerStep1, /v2/);

@@ -26,7 +26,7 @@ If the site is missing during sign-in, confirm tool exposure on that installatio
 
 ## Adding another AI agent
 
-Click **Set up agents** at any time to reopen the checklist after dismissing it, then use **Add another agent** to reset your personal connection check. Reusing Step 2 and Step 3 for a second or third AI client leaves the active project direction unchanged.
+The checklist starts closed. Select **Set up agents** to expand it or **Hide agent setup** to collapse it. Your checkmarks stay in place until you leave the view. After checking a connection step, use **Add another agent** to reset the personal connection check. The project direction stays unchanged.
 
 ## Optional advanced write check (`post-handoff`)
 

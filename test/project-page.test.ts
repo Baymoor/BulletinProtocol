@@ -206,13 +206,16 @@ test('CG-11: project setup reopens without writes and uses a different test ID a
   let marker: string;
   try {
     const { app } = parse(readFileSync('manifest.yml', 'utf8'));
+    assert.equal(ui.count('agent-setup'), 0);
+    assert.equal(ui.count('agent-setup-read-prompt'), 0);
+    await ui.click('agent-setup-toggle');
     assert.equal(ui.control('agent-setup-url').value, 'https://mcp.atlassian.com/forge/' + app.id.split('/').pop());
     assert.equal(ui.control('agent-setup-url').isReadOnly, true);
     assert.match(ui.control('agent-setup-read-prompt').value, /projectKey "CG"/);
     assert.equal(ui.count('agent-setup-write-prompt'), 0);
-    await ui.click('agent-setup-dismiss');
+    await ui.click('agent-setup-toggle');
     assert.equal(ui.count('agent-setup'), 0);
-    await ui.click('agent-setup-open');
+    await ui.click('agent-setup-toggle');
     await ui.click('agent-setup-advanced-toggle');
     marker = ui.control('agent-setup-test-marker').value;
     await ui.click('direction-refresh-button');
@@ -221,6 +224,8 @@ test('CG-11: project setup reopens without writes and uses a different test ID a
   } finally { await ui.close(); }
   const reopened = await openPage();
   try {
+    assert.equal(reopened.count('agent-setup'), 0);
+    await reopened.click('agent-setup-toggle');
     await reopened.click('agent-setup-advanced-toggle');
     assert.notEqual(reopened.control('agent-setup-test-marker').value, marker);
   } finally { await reopened.close(); }

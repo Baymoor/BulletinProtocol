@@ -65,15 +65,6 @@ const containerStyle = xcss({
   padding: 'space.200',
 });
 
-const compactBarStyle = xcss({
-  backgroundColor: 'elevation.surface.sunken',
-  borderColor: 'color.border',
-  borderStyle: 'solid',
-  borderWidth: 'border.width',
-  borderRadius: 'border.radius',
-  padding: 'space.150',
-});
-
 const stepCardStyle = xcss({
   backgroundColor: 'elevation.surface',
   borderColor: 'color.border',
@@ -147,7 +138,7 @@ function AgentSetup({ projectKey, direction, canSteer }: AgentSetupProps) {
   const readPrompt = buildReadOnlyCheckPrompt(snapshot.projectKey, direction);
 
   // All state below is personal to this developer session and never written to shared SQL.
-  const [dismissed, setDismissed] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [marks, setMarks] = useState<StepMarks>(INITIAL_MARKS);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [agentPass, setAgentPass] = useState(1);
@@ -194,34 +185,12 @@ function AgentSetup({ projectKey, direction, canSteer }: AgentSetupProps) {
     setCustomMarker(null);
   };
 
-  // When dismissed, always keep a permanent "Set up agents" entry point visible so the
-  // developer can reopen the checklist later to connect another agent.
-  if (dismissed) {
-    return (
-      <Box xcss={compactBarStyle} testId="agent-setup-dismissed">
-        <Inline spread="space-between" alignBlock="center" shouldWrap space="space.100">
-          <Stack space="space.025">
-            <Text weight="semibold">Need to connect or verify another AI agent?</Text>
-            <Text size="small" color="color.text.subtle">
-              Reopen the personal setup checklist for {snapshot.projectKey} ({snapshot.versionLabel}) without changing your project direction.
-            </Text>
-          </Stack>
-          <Button
-            appearance="subtle"
-            testId="agent-setup-open"
-            onClick={() => setDismissed(false)}
-          >
-            Set up agents
-          </Button>
-        </Inline>
-      </Box>
-    );
-  }
-
-  return (
+  // Keep the toggle in place and the checkmarks in this component while
+  // the checklist is collapsed. A new visit always starts closed.
+  const checklist = expanded && (
     <Box xcss={containerStyle} testId="agent-setup">
       <Stack space="space.150">
-        {/* Header: personal scope notice, progress counter, add-another-agent reset, and dismiss */}
+        {/* Header: personal progress and the option to verify another client. */}
         <Inline spread="space-between" alignBlock="center" shouldWrap space="space.100">
           <Inline space="space.100" alignBlock="center" shouldWrap>
             <Heading as="h3" size="small">
@@ -242,13 +211,6 @@ function AgentSetup({ projectKey, direction, canSteer }: AgentSetupProps) {
                 Add another agent
               </Button>
             )}
-            <Button
-              appearance="subtle"
-              testId="agent-setup-dismiss"
-              onClick={() => setDismissed(true)}
-            >
-              Dismiss checklist
-            </Button>
           </Inline>
         </Inline>
 
@@ -482,6 +444,21 @@ function AgentSetup({ projectKey, direction, canSteer }: AgentSetupProps) {
         </Stack>
       </Stack>
     </Box>
+  );
+
+  return (
+    <Stack space="space.100">
+      <Inline>
+        <Button
+          testId="agent-setup-toggle"
+          iconBefore={expanded ? 'chevron-down' : 'chevron-right'}
+          onClick={() => setExpanded(current => !current)}
+        >
+          {expanded ? 'Hide agent setup' : 'Set up agents'}
+        </Button>
+      </Inline>
+      {checklist}
+    </Stack>
   );
 }
 
