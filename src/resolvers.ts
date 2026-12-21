@@ -1,24 +1,20 @@
 // Load the Jira issue panel using the same issue visibility check as MCP.
 
 import { makeResolver, type Request } from '@forge/resolver';
-import { answerIssueQuestion, loadIssue } from './issue-data';
+import { answerIssueQuestion, changeIssueImpact, loadIssue } from './issue-data';
 import { changeDirection } from './direction';
 import type { DecisionInput, PanelResolvers, SaveDirectionInput, SaveDirectionResult } from './contracts';
 
-function getPanelData({ context }: Request) {
-  return loadIssue({
+function panelCaller({ context }: Request) {
+  return {
     accountId: context.accountId,
     projectKey: context.extension?.project?.key,
     issueKey: context.extension?.issue?.key,
-  });
+  };
 }
 
-function answerDecision({ context, payload }: Request<DecisionInput>) {
-  return answerIssueQuestion({
-    accountId: context.accountId,
-    projectKey: context.extension?.project?.key,
-    issueKey: context.extension?.issue?.key,
-  }, payload);
+function answerDecision(request: Request<DecisionInput>) {
+  return answerIssueQuestion(panelCaller(request), request.payload);
 }
 
 async function saveDirection({ context, payload }: Request<SaveDirectionInput>): Promise<SaveDirectionResult> {
@@ -42,4 +38,8 @@ async function saveDirection({ context, payload }: Request<SaveDirectionInput>):
   });
 }
 
-export const handler = makeResolver<PanelResolvers>({ getPanelData, answerDecision, saveDirection });
+export const handler = makeResolver<PanelResolvers>({
+  getPanelData: request => loadIssue(panelCaller(request)),
+  changeDecisionImpact: request => changeIssueImpact(panelCaller(request), request.payload),
+  answerDecision, saveDirection,
+});

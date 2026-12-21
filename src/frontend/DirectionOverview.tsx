@@ -40,6 +40,7 @@ export interface DirectionOverviewProps {
   onRefresh: () => void;
   onSteer?: () => void;
   onAnswer?: (question: PanelHandoff) => void;
+  onChangeImpact?: (handoffId: number, blocksAll: boolean) => void;
 }
 
 // Map each domain handoff status to an Atlassian Design System Lozenge appearance.
@@ -168,12 +169,14 @@ function DirectionField({ label, value }: { label: string; value: string }) {
 
 // Renders a single handoff card in the issue timeline, with any separate result and
 // final review blocks attached directly underneath.
-function HandoffCard({ handoff, hasResult, onAnswer }: {
+function HandoffCard({ handoff, hasResult, onAnswer, onChangeImpact }: {
   handoff: OverviewHandoff;
   hasResult: boolean;
   onAnswer?: DirectionOverviewProps['onAnswer'];
+  onChangeImpact?: DirectionOverviewProps['onChangeImpact'];
 }) {
   const needsHumanDecision = isHumanDecisionRequest(handoff);
+  const impact = handoff.impact;
   const historicalGoal = handoff.prePivot ? nonEmpty(handoff.directionGoal) : null;
   const createdAt = nonEmpty(handoff.createdAt);
   const isClosed = handoff.status === 'done' || handoff.review != null;
@@ -274,10 +277,29 @@ function HandoffCard({ handoff, hasResult, onAnswer }: {
             </Box>
           )}
 
+          {needsHumanDecision && impact && (
+            <Stack space="space.050" testId={'impact-' + handoff.id}>
+              <Text weight="semibold">
+                {impact.blocksAll ? 'Pause all work on this issue' : 'Only dependent work needs to wait'}
+              </Text>
+              {impact.overridden && <Text size="small">The project lead changed the original assessment.</Text>}
+              {!impact.reasonGiven && <Text size="small">The agent gave no reason.</Text>}
+              {onChangeImpact && (
+                <Text size="small">Changing the impact leaves this question open. Agents see it on their next read.</Text>
+              )}
+            </Stack>
+          )}
           {needsHumanDecision && onAnswer && (
-            <Button testId={`answer-${handoff.id}`} onClick={() => onAnswer(handoff)}>
-              Answer question
-            </Button>
+            <Inline shouldWrap space="space.100">
+              <Button testId={`answer-${handoff.id}`} onClick={() => onAnswer(handoff)}>
+                Answer question
+              </Button>
+              {impact && onChangeImpact && (
+                <Button testId={'impact-toggle-' + handoff.id} onClick={() => onChangeImpact(handoff.id, !impact.blocksAll)}>
+                  {impact.blocksAll ? 'Allow independent work' : 'Ask agents to pause this issue'}
+                </Button>
+              )}
+            </Inline>
           )}
 
           {/* Preserve context for pre-pivot handoffs by showing the earlier goal they worked under */}
@@ -399,7 +421,7 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
   );
 }
 
-function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer, onAnswer }: DirectionOverviewProps) {
+function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer, onAnswer, onChangeImpact }: DirectionOverviewProps) {
   const blockedHandoffs = handoffs.filter((handoff) => handoff.status === 'blocked');
   const prePivotCount = handoffs.filter((handoff) => handoff.prePivot).length;
   // An ordinary result follows its original in time and appears above it
@@ -467,6 +489,7 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer
                 handoff={handoff}
                 hasResult={withResults.has(handoff.id)}
                 onAnswer={refreshing ? undefined : onAnswer}
+                onChangeImpact={refreshing ? undefined : onChangeImpact}
               />
             ))}
           </Stack>

@@ -665,7 +665,10 @@ test('CG-12 impact: an answer that was stored without closing its question alrea
   const read = await listed({ status: 'blocked' });
   assert.deepEqual(read.pending_decisions, []);
   assert.equal(read.decision_hint, null);
-  assert.equal(read.handoffs[0].decision_impact, null);
+  assert.deepEqual(read.handoffs, [], 'An answered question is no longer returned as blocked');
+  const done = await listed({ status: 'done' });
+  assert.equal(done.handoffs[0].id, id);
+  assert.equal(done.handoffs[0].decision_impact, null);
 
   // The existing repair still works: the lead's next attempt closes the question.
   assert.equal((await answer(id)).error, 'NOT_PENDING');

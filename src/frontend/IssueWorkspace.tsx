@@ -32,6 +32,7 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
   const [editingDirection, setEditingDirection] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
+  const [impactError, setImpactError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [newDirection, setNewDirection] = useState<Direction | null>(null);
   // The ID of a question whose answer was just refused because it already had
@@ -63,6 +64,30 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
     setAnsweredQuestion(null);
     setData(null);
     refresh();
+  };
+
+  // This changes what agents see on their next read. It never submits an
+  // answer or closes the question. Reload even if the response went missing.
+  const changeImpact = async (handoffId: number, blocksAll: boolean) => {
+    if (!data?.ready || !data.canAnswer || refreshing || submitting.current) return;
+    submitting.current = true;
+    setSaving(true);
+    setAnsweredQuestion(null);
+    setImpactError(null);
+    const input = { handoffId, directionVersion: data.direction.version, blocksAll };
+    try {
+      const result = issueKey
+        ? await boardInvoke('changeBoardImpact', { ...input, issueKey })
+        : await invoke('changeDecisionImpact', input);
+      if (!result.ok) setImpactError(result.message);
+    } catch {
+      setImpactError('Could not confirm the change. Check the current impact before trying again.');
+    } finally {
+      submitting.current = false;
+      setSaving(false);
+      setData(null);
+      refresh();
+    }
   };
 
   const submit = async () => {
@@ -174,7 +199,7 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
     <Stack space="space.150">
       {card && (
         <Inline alignBlock="center" shouldWrap space="space.150">
-          <Button testId="board-back" onClick={card.onClose}>Back to board</Button>
+          <Button testId="board-back" isDisabled={saving} onClick={card.onClose}>Back to board</Button>
           <Link href={'/browse/' + card.issueKey}>Open {card.issueKey} in Jira</Link>
         </Inline>
       )}
@@ -193,18 +218,26 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
           <Text>The question is marked done.</Text>
         </SectionMessage>
       )}
+      {impactError && (
+        <SectionMessage appearance="warning" testId="impact-error">
+          <Text>{impactError}</Text>
+        </SectionMessage>
+      )}
       <DirectionOverview
         direction={data.direction}
         handoffs={data.handoffs}
-        refreshing={refreshing}
+        refreshing={refreshing || saving}
+        onChangeImpact={data.canAnswer ? changeImpact : undefined}
         onRefresh={() => {
           setAnsweredQuestion(null);
+          setImpactError(null);
           refresh();
         }}
         onSteer={!card && data.canSteer ? () => setEditingDirection(true) : undefined}
-        onAnswer={data.canAnswer ? question => setDraft({
-          question, base: data.direction, decision: '', nextStep: '',
-        }) : undefined}
+        onAnswer={data.canAnswer ? question => {
+          setImpactError(null);
+          setDraft({ question, base: data.direction, decision: '', nextStep: '' });
+        } : undefined}
       />
       {card && data.handoffs.length === 20 && (
         <Text size="small" color="color.text.subtle">
