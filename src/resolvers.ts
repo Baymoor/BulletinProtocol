@@ -2,6 +2,7 @@
 
 import { makeResolver, type Request } from '@forge/resolver';
 import { readExchanges } from './exchange-read';
+import { logOperationFailure } from './operation-error';
 import { recordDecision } from './tools';
 import { isProjectLead, requireIssue } from './access';
 import { activeDirection, changeDirection } from './direction';
@@ -13,14 +14,18 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
   const issueKey: unknown = context.extension?.issue?.key;
   if (!context.accountId || typeof issueKey !== 'string') return { ready: false };
 
+  let stage = 'issue access';
   try {
     // Derive the project from the visible Jira issue. A mismatched panel
     // context must never allow a project direction from another project.
     const { projectKey } = await requireIssue(issueKey);
     if (context.extension.project?.key !== projectKey) return { ready: false };
+    stage = 'direction';
     const direction = await activeDirection(projectKey);
 
+    stage = 'handoffs';
     const rows = await readExchanges(issueKey, projectKey, { panel: true, limit: 20 });
+    stage = 'panel data';
     const panelReply = (reply: typeof rows[number]['result']) => reply && ({
       id: reply.id, fromAi: reply.from_ai, summary: reply.summary,
       directionVersion: reply.direction_version, createdAt: reply.created_at,
@@ -63,7 +68,7 @@ async function getPanelData({ context }: Request): Promise<PanelData> {
       })),
     };
   } catch (error) {
-    console.error('getPanelData failed:', error instanceof Error ? error.name : 'Unknown error');
+    logOperationFailure('getPanelData', stage, error);
     return { ready: false };
   }
 }

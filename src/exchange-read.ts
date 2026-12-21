@@ -36,6 +36,7 @@ interface LinkRow {
 }
 
 const slots = (ids: number[]) => ids.map(() => '?').join(', ');
+export const MAX_HANDOFFS = 25;
 
 // Only pass IDs selected from published rows on the authorized issue.
 // A request and a reply can both be #1. Keep their link sets distinct.
@@ -66,6 +67,13 @@ export async function readExchanges(
   issueKey: string, projectKey: string,
   options: { limit: number; toAi?: string; status?: string; panel?: boolean },
 ) {
+  // Keep the numeric LIMIT used by the original Jira panel and MCP reader.
+  // Validate this single literal here, even when a caller has already
+  // clamped it. The issue, project and user filters remain bound values.
+  const limit = options.limit;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_HANDOFFS) {
+    throw new RangeError('Invalid handoff page size');
+  }
   const where = ['h.issue_key = ?', 'h.project_key = ?', 'h.published = 1'];
   const params = [issueKey, projectKey];
   // The review is the durable decision. An interrupted update of the
@@ -113,8 +121,8 @@ export async function readExchanges(
       WHERE ${where.join(' AND ')}
       ORDER BY ${options.panel ? 'unresolved DESC, ' : ''}${questionsFirst}awaiting_review DESC,
                h.created_at DESC, h.id DESC
-      LIMIT ?`
-  ).bindParams(...params, options.limit).execute();
+      LIMIT ${limit}`
+  ).bindParams(...params).execute();
   const ids = page.rows.map(row => Number(row.id));
   const replyIds = page.rows.flatMap(row => [row.result_id, row.review_id])
     .filter(id => id != null).map(Number);

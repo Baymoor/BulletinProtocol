@@ -183,6 +183,62 @@ test('Upgrade: run the additive migrations over populated v003 tables without hi
   assert.deepEqual((await candidatePanel()).map(row => row.referenceUrls), [[], []]);
 });
 
+test('CG-8: keep the previously deployed numeric page sizes in panel and MCP queries', async () => {
+  const reads: string[] = [];
+  beforeStatement = text => {
+    if (/FROM handoffs h\b/i.test(text)) reads.push(text.trim());
+  };
+  await candidatePanel();
+  for (const limit of [undefined, '3', 0, 100, '5.5', '7 OR 1=1']) {
+    const result = await listHandoffs({ ...issue, limit }, actor);
+    assert.ok(result.ok);
+  }
+  // SQLite accepts either style. This checks the query we send to Forge
+  // and keeps malformed input out of the one numeric SQL literal.
+  assert.deepEqual(reads.map(text => text.split(/\s+/).slice(-2).join(' ')), [
+    'LIMIT 20', 'LIMIT 10', 'LIMIT 3', 'LIMIT 1', 'LIMIT 25', 'LIMIT 10', 'LIMIT 10',
+  ]);
+});
+
+test('CG-8: the shared reader refuses unsafe page sizes before preparing any SQL', async () => {
+  const { readExchanges }: typeof import('../src/exchange-read') = require('../src/exchange-read');
+  for (const limit of [0, -1, 26, 3.5, NaN, Infinity, '10' as unknown as number]) {
+    await assert.rejects(readExchanges('CG-8', 'CG', { limit }), RangeError);
+  }
+  assert.equal(statements, 0);
+});
+
+test('CG-8: a failed panel read logs the stage and database codes without user data', async t => {
+  const logs = t.mock.method(console, 'error', () => {});
+  const failure = Object.assign(new Error('private content'), {
+    name: 'ForgeSQLError', code: 'SQL_EXECUTION_ERROR',
+    context: { debug: { errno: 1064, sqlMessage: 'private SQL and parameters' } },
+  });
+  beforeStatement = text => {
+    if (/FROM handoffs h\b/i.test(text)) throw failure;
+  };
+  assert.deepEqual(await panel(), { ready: false });
+  assert.deepEqual(logs.mock.calls.map(call => call.arguments), [
+    ['getPanelData failed:', 'handoffs', 'SQL_EXECUTION_ERROR', 1064],
+  ]);
+});
+
+test('CG-8: unknown SQL details stay out of MCP logs and responses', async t => {
+  const logs = t.mock.method(console, 'error', () => {});
+  beforeStatement = () => {
+    throw Object.assign(new Error('private content'), {
+      name: 'ForgeSQLError', code: 'private value',
+      context: { debug: { errno: 'private value' } },
+    });
+  };
+  const result = await listHandoffs(issue, actor);
+  assert.ok(!result.ok && result.error === 'INTERNAL_ERROR');
+  assert.doesNotMatch(JSON.stringify(result), /private/);
+  assert.deepEqual(logs.mock.calls.map(call => call.arguments), [
+    ['list-handoffs failed:', 'tool', 'ForgeSQLError', null],
+  ]);
+});
+
 test('Request: malformed IDs, unsafe links, legacy replies and unknown files leave no new work', async () => {
   for (const change of [{ submissionId: undefined }, { submissionId: 'bad id' }, { replyTo: 1 },
     { fromAi: 'human' }, { attachmentIds: [] }, { referenceUrls: 'https://a.org\nhttp://b.org' },

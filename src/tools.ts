@@ -4,7 +4,8 @@ import { sql, type UpdateQueryResponse } from '@forge/sql';
 import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access';
 import type { Direction } from './contracts';
 import { activeDirection } from './direction';
-import { readExchanges } from './exchange-read';
+import { MAX_HANDOFFS, readExchanges } from './exchange-read';
+import { logOperationFailure } from './operation-error';
 import { saveRequest } from './handoff-store';
 import { parseReferenceUrlsInput } from './references';
 import { prepareSubmission } from './submission';
@@ -29,7 +30,6 @@ const ATTACHMENT_ID = /^[0-9]{1,20}$/;
 const MAX_SUMMARY = 2000;
 const MAX_NEXT_PROMPT = 4000;
 const DEFAULT_LIMIT = 10;
-const MAX_LIMIT = 25;
 
 // ---------- helpers ----------
 
@@ -78,7 +78,7 @@ const tool = <Result>(name: string, handler: (input: Input, accountId: string) =
         return fail('ACCESS_DENIED', 'Check your Jira access and the app connection.');
       }
       // Avoid recording issue details, query parameters or credentials in logs.
-      console.error(name, error instanceof Error ? error.name : 'Unknown error');
+      logOperationFailure(name, 'tool', error);
       if (error instanceof Error && /doesn't exist|does not exist|no such (table|column)|unknown column/i.test(error.message)) {
         return fail('NOT_READY', 'The database is still being set up. Try again in a minute.');
       }
@@ -122,7 +122,7 @@ export const listHandoffs = tool('list-handoffs', async (payload) => {
     return fail('INVALID_INPUT', `status must be one of: ${LIST_STATUSES.join(', ')}.`);
   }
   const requested = toInt(payload.limit);
-  const limit = requested !== null && Number.isInteger(requested) ? Math.min(MAX_LIMIT, Math.max(1, requested)) : DEFAULT_LIMIT;
+  const limit = requested !== null && Number.isInteger(requested) ? Math.min(MAX_HANDOFFS, Math.max(1, requested)) : DEFAULT_LIMIT;
 
   // Anyone who can see this issue can read its handoffs. toAi only filters results.
   const issue = await requireIssue(issueKey);
