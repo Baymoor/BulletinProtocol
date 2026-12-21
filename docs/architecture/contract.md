@@ -39,6 +39,20 @@ In the candidate handler, send a stable `submissionId`, omit `replyTo` and suppl
 
 The [local tests](../../test/bulletin.test.ts) exercise upgrades with existing rows, simultaneous retries, interrupted writes and delayed reviews. They include both seeded records and full exchanges through the handlers, SQLite and a simulated issue panel. Test the actual migrations and new client actions in a development installation before release.
 
+## Decision impact · local candidate v017
+
+A blocked question for the project lead holds back only the work that depends on its answer. If every remaining task on the issue depends on it, the asking agent starts `summary` with `[BLOCKS_ALL]` and then gives the reason. Only that marker at the very start counts. The server never reads an impact out of prose. A marker without a reason is still delivered and still counts, and readers see `reason_given: false`.
+
+The project lead can change the impact of a waiting question in Jira without answering it. The question stays blocked, its text is never edited and answering remains a separate action. No MCP tool can change an impact. The server locks nothing: other handoffs, results and reviews on the same issue and on other issues are accepted as before.
+
+| Table | Columns | Purpose |
+| --- | --- | --- |
+| `decision_impacts` | `handoff_id`, `revision`, `project_key`, `issue_key`, `blocks_all`, `direction_version`, `created_by`, `created_at` | One row per change by a project lead. Rows are only added. The newest revision of a question is in force. The key on handoff and revision lets one of two simultaneous saves win. |
+
+The [additional migration](../../src/impact-schema.ts) creates the table. [The rules](../../src/impact-rules.ts) are pure functions. [The storage code](../../src/decision-impact.ts) rechecks issue access, project access, the current lead, the active direction version and that the question still waits, on every change. Before the migration has run, reads show the agent's own assessment and a change answers `NOT_READY`.
+
+`list-handoffs` adds three fields. `pending_decisions` lists up to 50 waiting questions of the whole issue, newest first and independent of the filters, each with `handoff_id`, `blocks_all`, `overridden` and `reason_given`. `decision_hint` is one sentence that says whether to pause other work on the issue, or null when no question waits. Each listed handoff has `decision_impact` with the same three values, or null when it is not a waiting question. `overridden` is true when the lead's choice differs from what the agent wrote, so read these fields instead of the marker in the text.
+
 ## Tool reference
 
 All six actions require a signed-in caller. The server takes the account from Forge. Sender and recipient labels are supplied by the client. A recipient filter routes pending reviews back to the sender. Anyone with the appropriate Jira issue access can read the handoff.

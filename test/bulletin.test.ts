@@ -168,7 +168,7 @@ const candidatePanel = async () => {
 
 test('Upgrade: run the additive migrations over populated v003 tables without hiding older history', async () => {
   assert.deepEqual(migrations.map(step => step.name.slice(0, 4)),
-    Array.from({ length: 16 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
+    Array.from({ length: 17 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
   database.close();
   database = new DatabaseSync(':memory:');
   applyMigrations(0, 3);
