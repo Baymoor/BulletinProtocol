@@ -117,13 +117,30 @@ export type PanelResolvers = {
   saveDirection: (input: SaveDirectionInput) => SaveDirectionResult;
 };
 
-// The project view has no issue context. A separate response type also
-// prevents handoff details or counts from creeping into this read path.
+// The direction-only read stays independent of the board and issue permissions.
 export type ProjectData =
   | { ready: false }
   | { ready: true; projectKey: string; canSteer: boolean; direction: Direction; earlier: Direction | null };
 
+export type BoardLane = 'attention' | 'progress' | 'completed';
+export interface BoardItem {
+  issueKey: string;
+  title: string;
+  lane: BoardLane;
+  active: number;
+  decisions: number;
+  completed: number;
+  unresolved: number;
+  unassigned: number;
+}
+
+export type BoardData = { ready: false } | { ready: true; items: BoardItem[] };
+export type BoardDecisionInput = DecisionInput & { issueKey: string };
+
 export type ProjectResolvers = {
+  getBoard: () => BoardData;
+  getBoardItem: (input: { issueKey: string }) => PanelData;
+  answerBoardDecision: (input: BoardDecisionInput) => DecisionResult;
   getProjectData: (input: { earlierVersion?: number }) => ProjectData;
   saveProjectDirection: (input: SaveDirectionInput) => SaveDirectionResult;
 };

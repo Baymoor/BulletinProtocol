@@ -5,6 +5,7 @@ import type { Direction, ProjectData, ProjectResolvers } from '../contracts';
 import DirectionEditor from './DirectionEditor';
 import { DirectionSummary } from './DirectionOverview';
 import { projectContext } from '../project-context';
+import BulletinBoard from './BulletinBoard';
 
 const invoke = makeInvoke<ProjectResolvers>();
 const historyStyle = xcss({
@@ -19,6 +20,7 @@ function ProjectPage() {
   const [refreshing, setRefreshing] = useState(true);
   const [copyFrom, setCopyFrom] = useState<Direction | null>(null);
   const [showMarkdown, setShowMarkdown] = useState(false);
+  const [showBoard, setShowBoard] = useState(false);
 
   // Load a single historical version only when a viewer requests it.
   // Never bring back data from a slower, superseded request.
@@ -45,6 +47,14 @@ function ProjectPage() {
     );
   }
 
+  if (showBoard) {
+    return <BulletinBoard onClose={() => {
+      // Recheck the direction and the viewer before showing project data again.
+      setShowBoard(false);
+      setData(null);
+      load();
+    }} />;
+  }
   const { projectKey, direction, earlier, canSteer } = data;
   if (canSteer && copyFrom) {
     return (
@@ -72,6 +82,11 @@ function ProjectPage() {
     'Read project_context and confirm the version and goal. If unavailable, pause and tell me.';
   return (
     <Stack space="space.250">
+      <Inline>
+        <Button testId="open-board" isDisabled={refreshing} onClick={() => setShowBoard(true)}>
+          Open Bulletin Board
+        </Button>
+      </Inline>
       <DirectionSummary
         direction={direction}
         refreshing={refreshing}

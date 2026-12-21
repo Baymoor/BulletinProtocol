@@ -24,7 +24,26 @@ const handoff = {
   summary: "Checked the draft's headings.", nextPrompt: 'Review the diagram.',
 };
 
-async function requestJira(path: string) {
+let bulkBatches: string[][];
+let failBatch: number | undefined;
+let movedKey: string | undefined;
+async function requestJira(path: string, options?: { method?: string; body?: string }) {
+  if (path === '/rest/api/3/issue/bulkfetch') {
+    assert.equal(options?.method, 'POST');
+    const body = JSON.parse(options?.body ?? '{}');
+    assert.deepEqual(body.fields, ['project', 'summary']);
+    const keys: string[] = body.issueIdsOrKeys;
+    assert.ok(keys.length > 0 && keys.length <= 100);
+    bulkBatches.push(keys);
+    if (bulkBatches.length === failBatch) return Response.json({}, { status: 503 });
+    return Response.json({
+      issues: keys.filter(key => key !== deniedIssue).map(key => ({
+        key: key === movedKey ? 'CG-9999' : key,
+        fields: { project: { key: key.split('-')[0] }, summary: 'Title ' + key },
+      })),
+      issueErrors: deniedIssue ? [{ issueIdOrKey: deniedIssue }] : [],
+    });
+  }
   const match = /^\/rest\/api\/3\/(issue|project)\/([A-Z0-9_-]+)(?:\?.*)?$/.exec(path);
   assert.ok(match, path);
   if (match[1] === 'issue' && match[2] === deniedIssue) {
@@ -78,7 +97,8 @@ let bridgeCalls: Promise<unknown>[];
 // finishes its work, but the panel only sees a failed call.
 let loseResponseTo: string | undefined;
 function invoke(functionKey: string, payload?: unknown) {
-  let call = handler({
+  const projectCall = ['getProjectData', 'getBoard', 'getBoardItem', 'answerBoardDecision'].includes(functionKey);
+  let call = projectCall ? onProject(functionKey, payload) : handler({
     call: { functionKey, payload },
     context: { extension: { issue: { key: 'CG-8' }, project: { key: 'CG' } } },
   }, actor);
@@ -100,6 +120,9 @@ require('../src/schema');
 const { storeReferences }: typeof import('../src/handoff-store') = require('../src/handoff-store');
 const { getDirection, listHandoffs, postHandoff: postRequest, submitResult, reviewHandoff, listAttachments }: typeof import('../src/tools') = require('../src/tools');
 const { handler }: typeof import('../src/resolvers') = require('../src/resolvers');
+const { handler: projectHandler }: typeof import('../src/project') = require('../src/project');
+require('../src/frontend/project');
+const projectElement = panelElement;
 require('../src/frontend/index');
 
 // A client assigns one new ID per intentional submission. Retry tests below
@@ -117,6 +140,9 @@ const reviewFor = (handoffId: number) => ({
 });
 
 beforeEach(() => {
+  bulkBatches = [];
+  failBatch = undefined;
+  movedKey = undefined;
   jiraStatus = 200;
   projectLead = 'alice';
   deniedIssue = undefined;
@@ -1090,9 +1116,9 @@ async function settle() {
 
 // Open the panel as the lead and wait for its first load. The returned
 // helpers each do one thing the lead does, or read what is on the screen.
-async function openPanel() {
+async function openPanel(element = panelElement) {
   let screen!: ReactTestRenderer;
-  await act(async () => { screen = create(panelElement); });
+  await act(async () => { screen = create(element); });
   await settle();
   const shown = (testId: string) => screen.root.findAllByProps({ testId });
   const does = async (action: () => void) => {
@@ -1117,6 +1143,223 @@ async function openPanel() {
     close: () => act(async () => { screen.unmount(); }),
   };
 }
+
+// Board calls come from a Jira project page. The signed context has no
+// issue key, even when the browser asks for one particular card.
+function onProject(functionKey: string, payload: unknown = {}, user = actor, key = 'CG') {
+  return projectHandler({
+    call: { functionKey, payload }, context: { extension: { project: { key } } },
+  }, user);
+}
+async function boardCards() {
+  const view = await onProject('getBoard') as import('../src/contracts').BoardData;
+  assert.ok(view.ready);
+  return view.items;
+}
+const boardAnswer = (handoffId: number, extra: Record<string, unknown> = {}, user = actor) =>
+  onProject('answerBoardDecision', {
+    ...issue, handoffId, decision: 'Use links.', nextStep: 'Update the spec.', directionVersion: 0, ...extra,
+  }, user) as Promise<import('../src/contracts').DecisionResult>;
+
+test('Board: one card per issue, a result awaits review and only a published request reopens completed work', async () => {
+  assert.deepEqual(await boardCards(), []);
+  assert.deepEqual(bulkBatches, []);
+  const sent = await postHandoff(handoff, actor);
+  assert.ok(sent.ok);
+  const id = sent.handoff_id;
+  assert.ok((await submitResult(resultFor(id), colleague)).ok);
+  const active = {
+    ...issue, title: 'Title CG-8', lane: 'progress', active: 1, completed: 0,
+    decisions: 0, unassigned: 0, unresolved: 0,
+  };
+  assert.deepEqual(await boardCards(), [active]);
+  assert.ok((await reviewHandoff(reviewFor(id), actor)).ok);
+  const completed = { ...active, lane: 'completed', active: 0, completed: 1 };
+  assert.deepEqual(await boardCards(), [completed]);
+  database.prepare("UPDATE handoffs SET status = 'open' WHERE id = ?").run(id);
+  assert.deepEqual(await boardCards(), [completed], 'published review wins over stale status');
+  const next = await postHandoff(handoff, actor);
+  assert.ok(next.ok);
+  assert.deepEqual(await boardCards(), [{ ...active, completed: 1 }]);
+  database.prepare('UPDATE handoffs SET published = 0 WHERE id = ?').run(next.handoff_id);
+  assert.deepEqual(await boardCards(), [completed]);
+});
+
+test('Board: old questions survive 22 newer messages and can be answered in either view only once', async () => {
+  const first = await askHuman();
+  const second = await askHuman();
+  for (let i = 0; i < 22; i++) assert.ok((await postHandoff(handoff, actor)).ok);
+  const [work] = await boardCards();
+  assert.equal(work.lane, 'attention');
+  assert.equal(work.decisions, 2);
+  assert.equal(work.active, 22);
+  const detail = await onProject('getBoardItem', issue) as import('../src/contracts').PanelData;
+  assert.ok(detail.ready && detail.canAnswer);
+  assert.equal(detail.handoffs.length, 20);
+  assert.deepEqual(detail.handoffs.slice(0, 2).map(row => row.id), [second, first]);
+  assert.ok((await boardAnswer(first)).ok);
+  assert.equal((await submitDecision(first)).error, 'NOT_PENDING');
+  assert.deepEqual(await boardCards(), [{ ...work, decisions: 1, completed: 1 }]);
+  assert.ok((await submitDecision(second)).ok);
+  const retry = await boardAnswer(second);
+  assert.ok(!retry.ok && retry.error === 'NOT_PENDING');
+  assert.deepEqual(await boardCards(), [{ ...work, decisions: 0, lane: 'progress', completed: 2 }]);
+  assert.equal(storedHandoffs().length, 26);
+});
+
+test('Board: stop after four failures and surface a missing assignee separately', async () => {
+  const id = await reachFourthAttempt();
+  assert.ok((await submitResult({ ...resultFor(id), fromAi: 'claude' }, actor)).ok);
+  assert.ok((await reviewHandoff(askAgain(id), actor)).ok);
+  const [work] = await boardCards();
+  assert.equal(work.lane, 'attention');
+  assert.equal(work.unresolved, 1);
+  assert.equal(work.active, 0);
+  assert.equal(work.completed, 3);
+  assert.ok((await postHandoff({ ...handoff, issueKey: 'CG-9' }, actor)).ok);
+  database.exec("UPDATE handoffs SET to_ai = 'unassigned' WHERE issue_key = 'CG-9'");
+  const paused = (await boardCards()).find(item => item.issueKey === 'CG-9');
+  assert.ok(paused && paused.lane === 'attention' && paused.unassigned === 1 && paused.active === 0);
+});
+
+test('Board: omit restricted, moved, unpublished and other project issues and recheck when opening a card', async () => {
+  for (const issueKey of ['CG-8', 'CG-9', 'CG-10', 'CG-11', 'EIA-1']) {
+    assert.ok((await postHandoff({ ...handoff, issueKey }, actor)).ok);
+  }
+  database.exec("UPDATE handoffs SET published = 0 WHERE issue_key = 'CG-11'");
+  deniedIssue = 'CG-9';
+  movedKey = 'CG-10';
+  assert.deepEqual((await boardCards()).map(item => item.issueKey), ['CG-8']);
+  assert.deepEqual(bulkBatches, [['CG-10', 'CG-8', 'CG-9']]);
+  deniedIssue = 'CG-8';
+  const reads = statements;
+  for (const issueKey of ['EIA-1', 'CG-8', 'bad', null]) {
+    assert.deepEqual(await onProject('getBoardItem', { issueKey, projectKey: 'EIA' }), { ready: false });
+  }
+  jiraStatus = 403;
+  assert.deepEqual(await onProject('getBoard'), { ready: false });
+  assert.equal(statements, reads);
+});
+
+test('Board: verify issue access in batches of 100 and discard partial counts if the second batch fails', async () => {
+  const seed = database.prepare(
+    "INSERT INTO handoffs(project_key, issue_key, direction_version, from_ai, to_ai, summary, next_prompt, created_by) " +
+    "VALUES ('CG', ?, 0, 'claude', 'gemini', 'Review', 'Proceed', 'alice')"
+  );
+  for (let i = 1; i <= 101; i++) seed.run('CG-' + i);
+  const items = await boardCards();
+  assert.equal(new Set(items.map(item => item.issueKey)).size, 101);
+  assert.deepEqual(bulkBatches.map(batch => batch.length), [100, 1]);
+  bulkBatches = [];
+  failBatch = 2;
+  assert.deepEqual(await onProject('getBoard'), { ready: false });
+});
+
+test('Board: reject a forged lead, mismatched issue, stale direction and revoked access before answering', async () => {
+  const id = await askHuman();
+  const before = storedHandoffs();
+  const denied = await boardAnswer(id, { accountId: 'alice', canAnswer: true }, colleague);
+  assert.ok(!denied.ok && denied.error === 'ACCESS_DENIED');
+  for (const issueKey of ['EIA-1', 'CG-9']) {
+    assert.equal((await boardAnswer(id, { issueKey })).ok, false);
+  }
+  setDirection(1);
+  const stale = await boardAnswer(id);
+  assert.ok(!stale.ok && stale.error === 'STALE_DIRECTION' && stale.direction?.version === 1);
+  deniedIssue = 'CG-8';
+  const revoked = await boardAnswer(id, { directionVersion: 1 });
+  assert.ok(!revoked.ok && revoked.error === 'ACCESS_DENIED');
+  assert.deepEqual(storedHandoffs(), before);
+});
+
+test('Board: concurrent panel and board saves by one lead share a protected database key', async () => {
+  const id = await askHuman();
+  const [board, panel] = await Promise.all([boardAnswer(id), submitDecision(id, { decision: 'Different answer.' })]);
+  assert.equal(Number(board.ok) + Number(panel.ok), 1);
+  assert.equal(board.ok ? panel.error : board.error, 'NOT_PENDING');
+  const rows = storedHandoffs();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1].submission_id, 'lead-answer/' + id);
+  assert.equal(rows[1].summary, board.ok ? 'Use links.' : 'Different answer.');
+  assert.throws(() => database.prepare(
+    'INSERT INTO handoffs(project_key, issue_key, direction_version, from_ai, to_ai, summary, next_prompt, created_by, submission_id) ' +
+    "VALUES ('CG', 'CG-8', 0, 'human', 'claude', 'Other', 'Other', 'alice', ?)"
+  ).run('lead-answer/' + id), /UNIQUE constraint/);
+  assert.equal((await postHandoff({ ...handoff, submissionId: 'lead-answer/' + id }, actor)).ok, false);
+});
+
+test('Board: only a confirmed competing answer may close a question after an insert fails', async () => {
+  const id = await askHuman();
+  beforeStatement = statement => {
+    if (/^INSERT INTO handoffs/.test(statement.trim())) throw new Error('Simulated failed write');
+  };
+  const failed = await boardAnswer(id);
+  assert.ok(!failed.ok && failed.error === 'INTERNAL_ERROR');
+  assert.equal((await boardCards())[0].decisions, 1);
+  beforeStatement = statement => {
+    if (!/^INSERT INTO handoffs/.test(statement.trim())) return;
+    beforeStatement = () => {};
+    // Reproduce another tab winning the unique key before this save returns.
+    database.prepare(
+      'INSERT INTO handoffs(project_key, issue_key, direction_version, parent_id, from_ai, to_ai, summary, ' +
+      "next_prompt, created_by, submission_id) VALUES ('CG', 'CG-8', 0, ?, 'human', 'claude', 'First', 'Read', 'alice', ?)"
+    ).run(id, 'lead-answer/' + id);
+    throw new Error('Simulated unique key conflict');
+  };
+  const race = await boardAnswer(id);
+  assert.ok(!race.ok && race.error === 'NOT_PENDING');
+  assert.deepEqual(storedHandoffs().map(row => row.status), ['done', 'open']);
+  assert.equal(storedHandoffs()[1].summary, 'First');
+  assert.equal((await boardCards())[0].lane, 'completed');
+});
+
+test('Board UI: a pivot preserves an unsaved decision and revoking issue access hides the draft', async () => {
+  const id = await askHuman();
+  const ui = await openPanel(projectElement);
+  try {
+    await ui.click('open-board');
+    await ui.click('expand-CG-8');
+    await ui.click('answer-' + id);
+    await ui.type('decision-input', 'My unsaved answer');
+    await ui.type('next-step-input', 'Check the link.');
+    setDirection(1);
+    await ui.send();
+    assert.equal(ui.shown('decision-input')[0].props.value, 'My unsaved answer');
+    assert.equal(ui.shown('decision-submit-button')[0].props.isDisabled, true);
+    await ui.clickButton(/Review my draft against v1/);
+    deniedIssue = 'CG-8';
+    await ui.send();
+    assert.equal(ui.shown('decision-input').length, 0);
+    assert.equal(ui.shown('handoff-card-' + id).length, 0);
+    assert.equal(storedHandoffs().length, 1);
+    await ui.clickButton(/Back to board/);
+    assert.equal(ui.shown('work-CG-8').length, 0);
+  } finally { await ui.close(); }
+});
+
+test('Board UI: answer directly, return to a completed card and refresh after access changes', async () => {
+  const id = await askHuman();
+  const ui = await openPanel(projectElement);
+  try {
+    assert.deepEqual(bulkBatches, [], 'Project Context does not load issue data');
+    await ui.click('open-board');
+    assert.match(textOf(ui.shown('lane-attention')[0]), /Title CG-8.*1 decision pending/);
+    await ui.click('expand-CG-8');
+    await ui.click('answer-' + id);
+    await ui.type('decision-input', 'Use links.');
+    await ui.type('next-step-input', 'Update the spec.');
+    await ui.send();
+    assert.equal(ui.shown('answer-' + id).length, 0);
+    await ui.click('board-back');
+    assert.match(textOf(ui.shown('lane-completed')[0]), /Title CG-8.*0 active.*1 completed/);
+    assert.equal(storedHandoffs().length, 2);
+    deniedIssue = 'CG-8';
+    await ui.click('board-refresh');
+    assert.equal(ui.shown('work-CG-8').length, 0);
+    await ui.click('board-context');
+    assert.equal(ui.shown('open-board').length, 1);
+  } finally { await ui.close(); }
+});
 
 // Read the panel's view of an open request with a result independently of
 // the particular post-handoff version that wrote those rows. This also lets

@@ -311,8 +311,8 @@ async function respond(payload: Input, accountId: string, kind: 'result' | 'revi
     'direction' in result ? { direction: result.direction } : {});
 }
 
-// CG-12 answers remain a separate panel-only operation. Only this resolver
-// may set the human label or create a legacy parent_id link. A second save
+// The Jira issue panel and board share this lead-only action. Only this
+// action may set the human label or create a parent_id link. A second save
 // repairs an interrupted close while preserving the original answer.
 export const recordDecision = tool('answer-decision', async (payload, accountId) => {
   const input = parseHandoff(payload, true);
@@ -330,16 +330,29 @@ export const recordDecision = tool('answer-decision', async (payload, accountId)
   if (parent.status !== 'blocked' || parent.to_ai !== 'human') {
     return fail('NOT_PENDING', 'This question is no longer waiting for a decision.');
   }
+  // Two tabs can both see an unanswered question. Use the existing unique
+  // (issue, account, submission) index to arbitrate simultaneous saves by
+  // the lead. A slash is outside the ID alphabet accepted from MCP clients.
+  const answerKey = 'lead-answer/' + replyTo;
   const inserted = await sql.prepare<UpdateQueryResponse>(
     `INSERT INTO handoffs
-       (project_key, issue_key, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, status, created_by)
-     SELECT q.project_key, q.issue_key, ?, q.id, 'human', q.from_ai, ?, ?, 'open', ?
+       (project_key, issue_key, direction_version, parent_id, from_ai, to_ai, summary, next_prompt, status, created_by, submission_id)
+     SELECT q.project_key, q.issue_key, ?, q.id, 'human', q.from_ai, ?, ?, 'open', ?, ?
        FROM handoffs q LEFT JOIN handoffs a ON a.parent_id = q.id AND a.issue_key = q.issue_key
       WHERE q.id = ? AND q.issue_key = ? AND q.project_key = ? AND q.published = 1
         AND q.status = 'blocked' AND q.to_ai = 'human' AND a.id IS NULL
         AND ? = (SELECT COALESCE(MAX(version), 0) FROM directions WHERE project_key = ?)`
-  ).bindParams(directionVersion, summary, nextPrompt, accountId, replyTo, issueKey,
-    issue.projectKey, directionVersion, issue.projectKey).execute();
+  ).bindParams(directionVersion, summary, nextPrompt, accountId, answerKey, replyTo, issueKey,
+    issue.projectKey, directionVersion, issue.projectKey).execute().catch(async error => {
+    // A competing save or lost SQL acknowledgement can look like an error.
+    // Never close the question unless the matching published answer exists.
+    const [saved] = await query<{ id: number }>(
+      `SELECT id FROM handoffs WHERE project_key = ? AND issue_key = ? AND parent_id = ?
+         AND created_by = ? AND submission_id = ? AND from_ai = 'human' AND published = 1`,
+      issue.projectKey, issueKey, replyTo, accountId, answerKey);
+    if (!saved) throw error;
+    return { rows: { affectedRows: 0, insertId: saved.id } };
+  });
   if (Number(inserted.rows.affectedRows) === 0) {
     const current = await activeDirection(issue.projectKey);
     if (current.version !== directionVersion) return staleDirection(current, directionVersion);

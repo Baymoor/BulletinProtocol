@@ -1,10 +1,11 @@
-// A separate handler keeps the project tab independent of issue actions.
-// Only Forge supplies the project and actor. The bridge can request a
-// particular historical version, but cannot select another project.
+// Only Forge supplies the project and actor. The board may select a Jira
+// issue, but the shared issue service verifies its project and permissions.
 import { makeResolver, type Request } from '@forge/resolver';
 import { requireProject } from './access';
 import { activeDirection, changeDirection, readDirection } from './direction';
-import type { ProjectData, ProjectResolvers, SaveDirectionInput } from './contracts';
+import { getBoard } from './board';
+import { answerIssueQuestion, loadIssue } from './issue-data';
+import type { BoardDecisionInput, ProjectData, ProjectResolvers, SaveDirectionInput } from './contracts';
 
 async function getProjectData({ context, payload }: Request<{ earlierVersion?: number }>): Promise<ProjectData> {
   const key: unknown = context.extension?.project?.key;
@@ -42,4 +43,17 @@ function saveProjectDirection({ context, payload }: Request<SaveDirectionInput>)
   });
 }
 
-export const handler = makeResolver<ProjectResolvers>({ getProjectData, saveProjectDirection });
+function boardCaller({ context, payload }: Request<{ issueKey: string }>) {
+  return {
+    accountId: context.accountId,
+    projectKey: context.extension?.project?.key,
+    issueKey: payload?.issueKey,
+  };
+}
+
+export const handler = makeResolver<ProjectResolvers>({
+  getProjectData, saveProjectDirection, getBoard,
+  getBoardItem: request => loadIssue(boardCaller(request)),
+  answerBoardDecision: (request: Request<BoardDecisionInput>) =>
+    answerIssueQuestion(boardCaller(request), request.payload),
+});

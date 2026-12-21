@@ -11,7 +11,24 @@ Trace one row in the middle table. If it says `DEMO-1` and version 2, match its 
 - The [original schema](../../src/schema.ts) has three tables, each with a numeric primary key. The unique direction key is `(project_key, version)`. Before the first publish there is no direction row and the active version is 0.
 - A reply has a `parent_id` on the same issue. The column is nullable. Schema constraints alone do not restrict the number of replies.
 - The unique attachment pair is `(handoff_id, attachment_id)`. The same Jira file may be referenced in different handoffs. The artifact records metadata. Jira hosts the file.
-- A project viewer can read direction history on the project page without an issue. The page has no method to list issues or count handoffs. An issue-level read checks that issue with Jira as the current caller.
+- A project viewer can read direction history without an issue. The project page requests issue information only when the viewer opens the Bulletin Board.
+
+## Bulletin Board
+
+The [board reader](../../src/board.ts) groups published requests by Jira work item. One card represents one Piece of Work (PofW). The board recalculates its columns on load, on refresh and after returning from a card. It leaves the Jira workflow unchanged.
+
+| What the reader finds | Column |
+| --- | --- |
+| A pending project lead question, an unresolved final attempt or a request awaiting reassignment | Needs attention |
+| Other open work, including a result waiting for review | In Progress |
+| All requests closed and no outstanding alerts above | Completed |
+| No published requests visible to this viewer | No card |
+
+A new open request brings a completed card back into progress. An answer to an existing question is a reply, so it leaves other work alone. A saved final review takes precedence if an interrupted write left the request status out of date.
+
+The project resolver checks project access, then asks Jira for issue titles as the current user in batches of up to 100. Only exact issue and project matches contribute cards or counts. If a batch fails the board shows an error. Opening a card rechecks the issue and shows up to 20 messages, prioritizing unresolved work and pending questions. The board counts all published requests on that issue.
+
+The [board and issue panel](../../src/frontend/IssueWorkspace.tsx) share a decision form. Both [recheck access](../../src/issue-data.ts), project lead status and the current direction before accepting an answer. The first saved answer wins. The unique submission index protects concurrent saves by the same lead under a reserved `lead-answer/<question ID>` key. A pivot preserves the unsaved draft for review.
 
 ## Project Context · v015 and v016
 
@@ -56,7 +73,7 @@ All six actions require a signed-in caller. The server takes the account from Fo
 
 Results have an `ok` boolean. Read `direction.version` before starting work and use that value on submission. A direction also carries `goal`, `constraints`, `agent_instructions`, `project_success`, `taste`, `pivot_reason` and `since`. The issue list includes the message, its original direction version, reply relationship, pre-pivot flag, timestamp and attachment metadata.
 
-**Limits.** Agent labels are `claude`, `gemini` and `chatgpt`. Send an open request to an agent or a blocked question to `human`. The Jira panel supplies the human answer. The summary accepts 2,000 characters and the next step 4,000. Both are required after trimming. Pass attachment IDs as comma-separated digits. Lists default to open, accept blocked, done or all, and return 10 entries by default. The server bounds the limit to 1–25.
+**Limits.** Agent labels are `claude`, `gemini` and `chatgpt`. Send an open request to an agent or a blocked question to `human`. The project lead can answer in the Jira issue panel or on the board. The summary accepts 2,000 characters and the next step 4,000. Both are required after trimming. Pass attachment IDs as comma-separated digits. Lists default to open, accept blocked, done or all, and return 10 entries by default. The server bounds the limit to 1–25.
 
 ## An example exchange
 
