@@ -1405,6 +1405,8 @@ test('Board links: follow an old Jira handoff to its own result and review, then
   try {
     assert.deepEqual(board.cards(), [id]);
     assert.deepEqual(board.links(), ['/browse/CG-8']);
+    assert.equal(board.shown('direction-summary').length, 0);
+    assert.equal(board.shown('issue-context-toggle').length, 0);
     assert.equal(board.shown('handoff-' + id + '-result-' + result.reply_id).length, 1);
     assert.equal(board.shown('handoff-' + id + '-review-' + review.reply_id).length, 1);
     assert.ok(board.labels(id).includes('Accepted'));
@@ -1697,6 +1699,60 @@ test('Board UI: a pivot preserves an unsaved decision and revoking issue access 
     assert.equal(storedHandoffs().length, 1);
     await ui.clickButton(/Back to board/);
     assert.equal(ui.shown('work-CG-8').length, 0);
+  } finally { await ui.close(); }
+});
+
+test('Issue UI: the project brief opens on demand, with one refresh control and lead-only steering', async () => {
+  setDirection(1);
+  const sent = await postHandoff({ ...handoff, directionVersion: 1 }, actor);
+  assert.ok(sent.ok);
+  const ui = await openPanel();
+  try {
+    assert.deepEqual(ui.cards(), [sent.handoff_id]);
+    assert.equal(ui.shown('direction-summary').length, 0);
+    assert.equal(ui.shown('direction-steer').length, 0);
+    assert.equal(textOf(ui.shown('issue-context-toggle')[0]), 'Project Context · v1');
+    assert.equal(ui.shown('direction-refresh-button').length, 1);
+    const before = statements;
+    await ui.click('issue-context-toggle');
+    assert.equal(statements, before, 'Showing the already verified brief needs no additional queries');
+    assert.match(textOf(ui.shown('direction-card')[0]), /Goal 1/);
+    assert.equal(ui.shown('direction-refresh-button').length, 1);
+    await ui.click('direction-steer');
+    assert.equal(ui.shown('direction-form-v1').length, 1);
+    await ui.click('direction-cancel-button');
+    assert.deepEqual(ui.cards(), [sent.handoff_id]);
+    await ui.click('issue-context-toggle');
+    assert.equal(ui.shown('direction-summary').length, 0);
+
+    projectLead = 'bob';
+    setDirection(2);
+    await ui.click('direction-refresh-button');
+    assert.equal(ui.shown('direction-summary').length, 0);
+    assert.equal(textOf(ui.shown('issue-context-toggle')[0]), 'Project Context · v2');
+    await ui.click('issue-context-toggle');
+    assert.match(textOf(ui.shown('direction-card')[0]), /Goal 2/);
+    assert.equal(ui.shown('direction-steer').length, 0);
+  } finally { await ui.close(); }
+});
+
+test('Board UI: the project landing page keeps its brief but issue cards open on the handoffs', async () => {
+  const id = await askHuman();
+  const ui = await openPanel(projectElement);
+  try {
+    assert.equal(ui.shown('direction-unset-state').length, 1);
+    await ui.click('open-board');
+    await ui.click('expand-CG-8');
+    assert.deepEqual(ui.cards(), [id]);
+    assert.equal(ui.shown('answer-' + id).length, 1);
+    assert.equal(ui.shown('direction-summary').length, 0);
+    await ui.click('issue-context-toggle');
+    assert.equal(ui.shown('direction-unset-state').length, 1);
+    assert.equal(ui.shown('direction-steer').length, 0);
+    await ui.click('board-back');
+    await ui.click('expand-CG-8');
+    assert.equal(ui.shown('direction-summary').length, 0);
+    assert.deepEqual(ui.cards(), [id]);
   } finally { await ui.close(); }
 });
 
