@@ -7,6 +7,8 @@ export type HandoffStatus = 'open' | 'blocked' | 'done';
 export interface Direction {
   version: number;
   goal: string | null;
+  // Older directions may have been published before repository links existed.
+  repository_url?: string | null;
   constraints: string | null;
   agent_instructions: string | null;
   // Older directions predate the two optional review prompts.
@@ -77,6 +79,7 @@ export type PanelData =
 // column sizes of the directions table, so a valid form always fits.
 export const DIRECTION_LIMITS = {
   goal: 2000,
+  repositoryUrl: 1000,
   constraints: 4000,
   agentInstructions: 4000,
   projectSuccess: 2000,
@@ -91,6 +94,8 @@ export const DIRECTION_LIMITS = {
 export type SaveDirectionInput = {
   baseVersion: number;
   goal: string;
+  // Omitting the field preserves the previous URL. An empty string clears it.
+  repositoryUrl?: string;
   constraints: string;
   agentInstructions: string;
   projectSuccess: string;

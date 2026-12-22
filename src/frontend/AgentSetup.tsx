@@ -256,7 +256,7 @@ function AgentSetup({ projectKey, direction, canSteer }: AgentSetupProps) {
               </Text>
               <Text size="small" color="color.text.subtle">
                 {canSteer
-                  ? 'Use Set direction above to publish your Project Context (goal, constraints, agent instructions, project success, and taste). You can also test read-only access against v0 first.'
+                  ? 'Use Set direction above to publish your goal. You can include a repository URL, constraints, agent instructions, project success, and taste. You can also test read-only access against v0 first.'
                   : 'Only the Jira project lead can publish Project Context. You can still connect your AI client and run the read-only check against v0.'}
               </Text>
             </Stack>
@@ -321,6 +321,7 @@ function AgentSetup({ projectKey, direction, canSteer }: AgentSetupProps) {
                 <Text size="small">Project key: {snapshot.projectKey}</Text>
                 <Text size="small">Version: {snapshot.versionLabel}</Text>
                 <Text size="small">Goal: {snapshot.goalLabel}</Text>
+                {snapshot.repositoryUrl && <Text size="small">Repository URL · {snapshot.repositoryUrl}</Text>}
                 <Text size="small" color="color.text.subtle">
                   Jira cannot confirm an external client automatically. A matching reply proves read-only get-direction access for {snapshot.projectKey}; it does not prove write access.
                 </Text>

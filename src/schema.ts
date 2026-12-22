@@ -100,6 +100,12 @@ for (const [name, ddl] of IMPACT_MIGRATIONS) {
 
 migrations.enqueue('v018_create_task_receipts', CREATE_TASK_RECEIPTS);
 
+// Each version keeps the repository that was current when the lead saved
+// it. Existing rows get NULL, so a later link never rewrites past context.
+export const ADD_DIRECTION_REPOSITORY_URL =
+  'ALTER TABLE directions ADD COLUMN IF NOT EXISTS repository_url VARCHAR(1000) NULL';
+migrations.enqueue('v019_direction_repository_url', ADD_DIRECTION_REPOSITORY_URL);
+
 const queue = new Queue({ key: 'schema-migration-queue' });
 
 // Called by the install/upgrade trigger and the hourly scheduled trigger.

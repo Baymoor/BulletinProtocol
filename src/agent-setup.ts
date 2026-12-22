@@ -7,6 +7,7 @@
 // - Guarantees zero network requests, zero credential handling, and zero automatic writes.
 
 import type { Direction } from './contracts';
+import { validateRepositoryUrl } from './references';
 
 // Personal checklist step identifiers. Developers can complete or toggle them in any order.
 export type SetupStepId = 'context' | 'connect' | 'verify-read' | 'test-write';
@@ -21,6 +22,7 @@ export interface ExpectedDirectionSnapshot {
   version: number;
   versionLabel: string;
   goalLabel: string;
+  repositoryUrl: string | null;
   filledContextFields: string[];
 }
 
@@ -63,10 +65,13 @@ export function expectedDirectionSnapshot(
   const key = normalizeProjectKey(projectKey);
   const goal = nonEmpty(direction.goal);
   const hasPublishedDirection = direction.version > 0 && goal !== null;
+  const repository = validateRepositoryUrl(direction.repository_url);
+  const repositoryUrl = hasPublishedDirection && repository.ok ? repository.url : null;
 
   const filledContextFields: string[] = [];
   if (hasPublishedDirection) {
     filledContextFields.push('Project goal');
+    if (repositoryUrl) filledContextFields.push('Repository URL');
     if (nonEmpty(direction.constraints)) filledContextFields.push('Constraints');
     if (nonEmpty(direction.agent_instructions)) filledContextFields.push('Agent instructions');
     if (nonEmpty(direction.project_success)) filledContextFields.push('Project success');
@@ -79,6 +84,7 @@ export function expectedDirectionSnapshot(
     version: hasPublishedDirection ? direction.version : 0,
     versionLabel: hasPublishedDirection ? `v${direction.version}` : 'v0 (unset)',
     goalLabel: hasPublishedDirection ? goal : 'Unset (no goal published yet)',
+    repositoryUrl,
     filledContextFields,
   };
 }
@@ -95,6 +101,8 @@ export function buildReadOnlyCheckPrompt(projectKey: string, direction: Directio
     `Read-only connection check for Jira project ${snapshot.projectKey}.`,
     `Call Bulletin Protocol's get-direction tool with projectKey "${snapshot.projectKey}" only.`,
     targetNote,
+    ...(snapshot.repositoryUrl
+      ? ['Also report direction.repository_url without opening the link.'] : []),
     'Do not edit files, post a handoff, or change any Jira data.',
     'If the tool is unavailable or access is denied, stop and report the exact error.',
   ].join('\n');

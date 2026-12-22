@@ -77,6 +77,18 @@ const PUBLISHED_DIRECTION: Direction = {
   since: '2026-12-21T09:00:00Z',
 };
 
+test('a fresh agent learns the repository from the published direction without pasting the URL in chat', () => {
+  const url = 'https://github.com/example/sound-engine';
+  const published = { ...PUBLISHED_DIRECTION, repository_url: url };
+  const snapshot = expectedDirectionSnapshot('DEMO', published);
+  assert.equal(snapshot.repositoryUrl, url);
+  assert.ok(snapshot.filledContextFields.includes('Repository URL'));
+  const prompt = buildReadOnlyCheckPrompt('DEMO', published);
+  assert.match(prompt, /direction\.repository_url/);
+  assert.equal(prompt.includes(url), false);
+  assert.doesNotMatch(buildReadOnlyCheckPrompt('DEMO', PUBLISHED_DIRECTION), /repository_url/);
+});
+
 function collectNodeText(node: ReactTestInstance): string {
   const parts: string[] = [];
   for (const propKey of ['title', 'header', 'description']) {
@@ -334,6 +346,7 @@ test('AgentSetup UI: preserves v0 and published states for both leads and non-le
     await leadUi.click('agent-setup-toggle');
     const v0Step1 = collectNodeText(leadUi.byId('agent-setup-step-context'));
     assert.match(v0Step1, /Set direction/);
+    assert.match(v0Step1, /repository URL/);
     assert.match(v0Step1, /project success, and taste/i);
 
     await leadUi.click('agent-setup-toggle-connect');

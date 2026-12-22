@@ -4,6 +4,7 @@ import { makeInvoke } from '@forge/bridge';
 import type { Direction, ProjectData, ProjectResolvers } from '../contracts';
 import DirectionEditor from './DirectionEditor';
 import { DirectionSummary } from './DirectionOverview';
+import { RepositoryLink } from './ReferenceLinks';
 import { projectContext } from '../project-context';
 import BulletinBoard from './BulletinBoard';
 import AgentSetup from './AgentSetup';
@@ -94,7 +95,9 @@ function ProjectPage() {
   // Always preview the active version, even when browsing an older one.
   const markdown = projectContext(projectKey, direction);
   const prompt = `Before starting a task or editing files, call Bulletin Protocol's get-direction for ${projectKey}. ` +
-    'Read project_context and confirm the version and goal. If unavailable, pause and tell me.';
+    'Read project_context and confirm the version and goal. ' +
+    (direction.repository_url ? 'Check direction.repository_url against your workspace before editing. ' : '') +
+    'If unavailable, pause and tell me.';
   return (
     <Stack space="space.250">
       <Inline>
@@ -145,6 +148,7 @@ function ProjectPage() {
                 <Heading as="h4" size="small">Earlier direction · v{earlier.version}</Heading>
                 {earlier.since && <Text size="small">Published {earlier.since}</Text>}
                 <Text weight="semibold">{earlier.goal}</Text>
+                <RepositoryLink url={earlier.repository_url} />
                 {earlier.constraints && <Text>Constraints · {earlier.constraints}</Text>}
                 {earlier.agent_instructions && <Text>Agent instructions · {earlier.agent_instructions}</Text>}
                 {earlier.project_success && <Text>Project success · {earlier.project_success}</Text>}

@@ -10,6 +10,8 @@
 // - Rejects non-HTTPS schemes, embedded credentials (user:pass@host), whitespace/control
 //   characters, malformed URLs, over-length URLs, and lists exceeding the per-handoff cap.
 
+import { DIRECTION_LIMITS } from './contracts';
+
 export const MAX_REFERENCES_PER_HANDOFF = 10;
 export const MAX_REFERENCE_URL_LENGTH = 2000;
 
@@ -29,6 +31,32 @@ export interface ValidReference {
 export type SingleReferenceResult =
   | { ok: true; url: string; host: string }
   | { ok: false; error: ReferenceValidationError; message: string };
+
+// Project Context is shared with every agent reading this version. Use a
+// stable repository address here. File links and signed URLs belong elsewhere.
+// The URL is a reference only. We never probe the host or infer permissions.
+export function validateRepositoryUrl(raw: unknown): SingleReferenceResult {
+  const checked = validateHttpsReference(raw);
+  if (!checked.ok) return checked;
+  const { url } = checked;
+  if (url.length > DIRECTION_LIMITS.repositoryUrl) {
+    return { ok: false, error: 'URL_TOO_LONG', message: 'Repository URL must be '
+      + DIRECTION_LIMITS.repositoryUrl + ' characters or fewer.' };
+  }
+  const parsed = new URL(url);
+  if (/[?#<>"`]/.test(url) || /%(?:0[0-9a-f]|1[0-9a-f]|7f)/i.test(url)
+    || /\/(?:\.|%2e){1,2}(?:\/|$)/i.test(url) || !parsed.pathname.replace(/\//g, '')) {
+    return { ok: false, error: 'INVALID_URL',
+      message: 'Enter the HTTPS repository address without a query string or fragment.' };
+  }
+  // GitHub uses exactly two path components. Other hosts can have nested groups.
+  if (/^(?:www\.)?github\.com\.?$/i.test(parsed.hostname)
+    && !/^\/[a-z\d-]+\/[a-z\d_.-]+\/?$/i.test(parsed.pathname)) {
+    return { ok: false, error: 'INVALID_URL',
+      message: 'Use the GitHub repository root, for example https://github.com/owner/repository.' };
+  }
+  return checked;
+}
 
 export type ReferenceListResult =
   | { ok: true; references: string[] }

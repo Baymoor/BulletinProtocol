@@ -18,6 +18,9 @@ export default function DirectionEditor({ initial, copyFrom = initial, save, onC
     // against the version that was active when the draft was opened.
     baseVersion: initial.version,
     goal: copyFrom.goal ?? '',
+    // Send an explicit empty value when the lead clears the link or
+    // restores a direction that had no repository.
+    repositoryUrl: copyFrom.repository_url ?? '',
     constraints: copyFrom.constraints ?? '',
     agentInstructions: copyFrom.agent_instructions ?? '',
     projectSuccess: copyFrom.project_success ?? '',
@@ -72,6 +75,7 @@ export default function DirectionEditor({ initial, copyFrom = initial, save, onC
     <DirectionForm
       {...draft}
       onGoalChange={value => edit('goal', value)}
+      onRepositoryUrlChange={value => edit('repositoryUrl', value)}
       onConstraintsChange={value => edit('constraints', value)}
       onAgentInstructionsChange={value => edit('agentInstructions', value)}
       onProjectSuccessChange={value => edit('projectSuccess', value)}

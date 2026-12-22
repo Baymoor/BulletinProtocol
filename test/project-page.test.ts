@@ -46,7 +46,7 @@ mock.module('@forge/events', { exports: { Queue: class {} } });
 const uiKit = [
   'Badge', 'Box', 'Button', 'ButtonGroup', 'EmptyState', 'ErrorMessage', 'Form', 'FormFooter', 'FormHeader',
   'FormSection', 'Heading', 'HelperMessage', 'Inline', 'Label', 'Link', 'Lozenge', 'SectionMessage', 'Stack',
-  'Text', 'TextArea',
+  'Text', 'TextArea', 'Textfield',
 ];
 mock.module('@forge/react', { exports: {
   default: { render: (element: ReactElement) => { page = element; } },
@@ -61,7 +61,8 @@ mock.module('@forge/bridge', { exports: {
   },
 } });
 
-const { CREATE_DIRECTIONS, DIRECTION_MIGRATIONS }: typeof import('../src/schema') = require('../src/schema');
+const { CREATE_DIRECTIONS, DIRECTION_MIGRATIONS, ADD_DIRECTION_REPOSITORY_URL }:
+  typeof import('../src/schema') = require('../src/schema');
 const { handler }: typeof import('../src/project') = require('../src/project');
 const { handler: panel }: typeof import('../src/resolvers') = require('../src/resolvers');
 const { getDirection }: typeof import('../src/tools') = require('../src/tools');
@@ -74,6 +75,7 @@ beforeEach(() => {
   for (const [, ddl] of DIRECTION_MIGRATIONS) {
     db.exec(ddl.replace('ADD COLUMN IF NOT EXISTS', 'ADD COLUMN'));
   }
+  db.exec(ADD_DIRECTION_REPOSITORY_URL.replace('ADD COLUMN IF NOT EXISTS', 'ADD COLUMN'));
   paths = [];
   sqlCalls = 0;
   actor = 'lead';
@@ -207,13 +209,14 @@ async function openPage() {
   };
 }
 
-test('CG-9: every direction box resizes vertically and only the goal stays in one box', async () => {
+test('CG-9: every multiline box resizes vertically and only the goal stays in one box', async () => {
   await publish(0);
   const ui = await openPage();
   try {
     await ui.click('direction-steer');
     assert.equal(ui.control('direction-goal-input').resize, 'vertical');
     assert.equal(ui.count('direction-goal-toggle'), 0);
+    assert.equal(ui.count('direction-repository-toggle'), 0);
     const fields = ['constraints', 'agent-instructions', 'project-success', 'taste', 'pivot-reason'];
     const original = '  - First\r\n\r\n- Second  ';
     for (const field of fields) {
@@ -240,6 +243,46 @@ test('CG-9: every direction box resizes vertically and only the goal stays in on
     }
     const result = await read();
     assert.ok(result.ready && result.direction.version === 1);
+  } finally { await ui.close(); }
+});
+
+test('CG-9: publish, clear and restore a repository through Project Context without editing its history', async () => {
+  const url = 'https://github.com/Example/Project';
+  const ui = await openPage();
+  const retrieve = () => getDirection({ projectKey: 'CG' }, { principal: { accountId: 'reader' } });
+  try {
+    await ui.click('direction-steer');
+    await ui.edit('direction-goal-input', 'Review the code');
+    await ui.edit('direction-repository-input', '  ' + url + '  ');
+    await ui.submit();
+    const first = await retrieve();
+    assert.ok(first.ok && first.project_context);
+    assert.equal(first.direction.repository_url, url);
+    assert.match(ui.control('agent-prompt').value, /direction\.repository_url/);
+    assert.equal(ui.control('agent-prompt').value.includes(url), false);
+    assert.ok(first.project_context.includes(url));
+    await ui.click('context-toggle');
+    assert.equal(ui.control('project-context').value, first.project_context);
+
+    await ui.click('direction-steer');
+    assert.equal(ui.control('direction-repository-input').value, url);
+    await ui.edit('direction-repository-input', '');
+    await ui.edit('direction-pivot-reason-input', 'Pause code review');
+    await ui.submit();
+    const second = await retrieve();
+    assert.ok(second.ok && second.project_context);
+    assert.equal(second.direction.repository_url, null);
+    assert.equal(second.project_context.includes(url), false);
+
+    await ui.click('history-toggle');
+    await ui.click('history-copy');
+    assert.equal(ui.control('direction-repository-input').value, url);
+    await ui.edit('direction-pivot-reason-input', 'Resume review');
+    await ui.submit();
+    const restored = await read(2);
+    assert.ok(restored.ready);
+    assert.equal(restored.direction.repository_url, url);
+    assert.equal(restored.earlier?.repository_url, null);
   } finally { await ui.close(); }
 });
 

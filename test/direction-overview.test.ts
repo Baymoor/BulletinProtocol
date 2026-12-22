@@ -211,6 +211,26 @@ test('CG-11: Project Context keeps paragraphs and list items on distinct lines i
   }
 });
 
+test('CG-11: expanded issue context shows the repository and omits unsafe or absent links', () => {
+  function summary(repository_url?: string) {
+    return expand(DirectionOverview({
+      contextExpanded: true,
+      direction: { ...UNSET_DIRECTION, goal: 'Explore a codebase', version: 1, repository_url },
+      handoffs: [], refreshing: false, onRefresh: () => {},
+    }));
+  }
+  const url = 'https://github.com/Example/Repository';
+  const [link] = findAll(summary(url), node => node.type === 'Link');
+  assert.equal(link.props?.href, url);
+  assert.equal(link.props?.openNewTab, true);
+  assert.equal(collectText(link), url);
+  for (const value of [undefined, '', 'javascript:alert(1)', url + '?token=sample']) {
+    const tree = summary(value);
+    assert.equal(findAll(tree, node => node.type === 'Link').length, 0);
+    assert.doesNotMatch(collectText(tree), /Repository|token=|javascript:/);
+  }
+});
+
 test('CG-11: renders active direction fields when present and hides blank optional fields', () => {
   const fullDirection: Direction = {
     version: 2,

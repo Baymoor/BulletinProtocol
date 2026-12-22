@@ -9,10 +9,12 @@
 import { sql, type UpdateQueryResponse } from '@forge/sql';
 import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue } from './access';
 import { DIRECTION_LIMITS, type Direction, type SaveDirectionResult } from './contracts';
+import { validateRepositoryUrl } from './references';
 
 interface DirectionRow {
   version: number;
   goal: string;
+  repository_url?: string | null;
   constraints_text: string | null;
   agent_instructions: string | null;
   project_success?: string | null;
@@ -25,7 +27,7 @@ interface DirectionRow {
 // the requested version and its predecessor together, so a concurrent pivot
 // cannot mix the latest goal with another version's change summary.
 export async function readDirection(projectKey: string, version?: number): Promise<Direction | null> {
-  // A minor deploy can run before the hourly migration adds both columns.
+  // A minor deploy can run before the hourly migration adds new columns.
   // Explicitly allow-list the public fields below. Never
   // return the SQL row itself, which also includes the author's account ID.
   const result = await sql.prepare<DirectionRow>(
@@ -41,6 +43,7 @@ export async function readDirection(projectKey: string, version?: number): Promi
   const canCompare = previous && Number(previous.version) + 1 === Number(row.version);
   if (canCompare) {
     if (previous.goal !== row.goal) changed.push('Project goal');
+    if (previous.repository_url !== row.repository_url) changed.push('Repository URL');
     if (previous.constraints_text !== row.constraints_text) changed.push('Constraints');
     if (previous.agent_instructions !== row.agent_instructions) changed.push('Agent instructions');
     if (previous.project_success !== row.project_success) changed.push('Project success');
@@ -50,6 +53,7 @@ export async function readDirection(projectKey: string, version?: number): Promi
     version: Number(row.version),
     ...(canCompare ? { changed_fields: changed } : {}),
     goal: row.goal,
+    repository_url: row.repository_url ?? null,
     constraints: row.constraints_text,
     agent_instructions: row.agent_instructions,
     project_success: row.project_success ?? null,
@@ -61,7 +65,7 @@ export async function readDirection(projectKey: string, version?: number): Promi
 
 export async function activeDirection(projectKey: string): Promise<Direction> {
   return (await readDirection(projectKey)) ?? {
-    version: 0, goal: null, constraints: null, agent_instructions: null,
+    version: 0, goal: null, repository_url: null, constraints: null, agent_instructions: null,
     project_success: null, taste: null, pivot_reason: null, since: null,
   };
 }
@@ -80,6 +84,7 @@ export type DirectionCaller = {
 type CheckedInput = {
   baseVersion: number;
   goal: string;
+  repositoryUrl?: string | null;
   constraints: string | null;
   agentInstructions: string | null;
   projectSuccess?: string | null;
@@ -113,10 +118,12 @@ function validate(input: unknown): CheckedInput | { problem: string } {
   }
 
   // Trim first, then measure, so spaces around the text never count.
-  const texts = { goal: '', constraints: '', agentInstructions: '', projectSuccess: '', taste: '', pivotReason: '' };
+  const texts = {
+    goal: '', repositoryUrl: '', constraints: '', agentInstructions: '', projectSuccess: '', taste: '', pivotReason: '',
+  };
   for (const field of Object.keys(texts) as (keyof typeof texts)[]) {
     const value = raw[field];
-    if ((field === 'projectSuccess' || field === 'taste') && value === undefined) continue;
+    if (value === undefined && (field === 'repositoryUrl' || field === 'projectSuccess' || field === 'taste')) continue;
     if (typeof value !== 'string') return { problem: `${field} must be text.` };
     texts[field] = value.trim();
     if (texts[field].length > DIRECTION_LIMITS[field]) {
@@ -126,6 +133,11 @@ function validate(input: unknown): CheckedInput | { problem: string } {
     }
   }
   if (!texts.goal) return { problem: 'goal is required.' };
+  if (texts.repositoryUrl) {
+    const repository = validateRepositoryUrl(texts.repositoryUrl);
+    if (!repository.ok) return { problem: repository.message };
+    texts.repositoryUrl = repository.url;
+  }
 
   // The first direction replaces nothing, so it has no reason and none is
   // stored. Every later change must say why, to keep the history readable.
@@ -139,6 +151,7 @@ function validate(input: unknown): CheckedInput | { problem: string } {
     agentInstructions: texts.agentInstructions || null,
     // Older clients omit these fields. Preserve them on a pivot, while
     // allowing a lead to explicitly clear one with an empty string.
+    repositoryUrl: raw.repositoryUrl === undefined ? undefined : texts.repositoryUrl || null,
     projectSuccess: raw.projectSuccess === undefined ? undefined : texts.projectSuccess || null,
     taste: raw.taste === undefined ? undefined : texts.taste || null,
     pivotReason: pivot ? texts.pivotReason : null,
@@ -184,10 +197,20 @@ export async function changeDirection(input: unknown, caller: DirectionCaller): 
 
     const success = checked.projectSuccess === undefined ? active.project_success : checked.projectSuccess;
     const taste = checked.taste === undefined ? active.taste : checked.taste;
-    // Keep ordinary saves available on pre-v015 sites. When either new
-    // field has content, save both in the same version-guarded statement.
-    // Never retry with the old columns and silently discard the lead's text.
-    const withChecks = Boolean(success || taste);
+    const repositoryUrl = checked.repositoryUrl === undefined ? active.repository_url : checked.repositoryUrl;
+
+    // Omit empty fields introduced by later migrations. That keeps normal
+    // saves working while the site upgrades. A nonempty field must be part
+    // of this same INSERT, even if it means waiting for its column to exist.
+    // Only the fixed names below enter the SQL. All values remain bound.
+    const extraFields: Record<string, string | null> = {};
+    if (success || taste) {
+      extraFields.project_success = success ?? null;
+      extraFields.taste = taste ?? null;
+    }
+    if (repositoryUrl) extraFields.repository_url = repositoryUrl;
+    const extraColumns = Object.keys(extraFields).map(name => ', ' + name).join('');
+    const extraValues = Object.values(extraFields);
 
     // 5. The write itself decides who wins. Another save can land between
     //    step 4 and this statement, and Forge SQL has no transactions, so a
@@ -204,8 +227,8 @@ export async function changeDirection(input: unknown, caller: DirectionCaller): 
       const inserted = await sql
         .prepare<UpdateQueryResponse>(
           `INSERT INTO directions
-             (project_key, version, goal, constraints_text, agent_instructions, pivot_reason, created_by${withChecks ? ', project_success, taste' : ''})
-           SELECT ?, ?, ?, ?, ?, ?, ?${withChecks ? ', ?, ?' : ''}
+             (project_key, version, goal, constraints_text, agent_instructions, pivot_reason, created_by${extraColumns})
+           SELECT ?, ?, ?, ?, ?, ?, ?${', ?'.repeat(extraValues.length)}
              FROM (SELECT COALESCE(MAX(version), 0) AS version FROM directions WHERE project_key = ?) AS latest
             WHERE latest.version = ?`
         )
@@ -217,7 +240,7 @@ export async function changeDirection(input: unknown, caller: DirectionCaller): 
           checked.agentInstructions,
           checked.pivotReason,
           accountId,
-          ...(withChecks ? [success ?? null, taste ?? null] : []),
+          ...extraValues,
           // Parameters of the version check inside the INSERT.
           projectKey,
           baseVersion

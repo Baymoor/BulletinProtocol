@@ -1,4 +1,5 @@
 import type { Direction } from './contracts';
+import { validateRepositoryUrl } from './references';
 
 // Jira and MCP use this pure formatter. Only a published direction is stored.
 // The caller must check Jira access before supplying it to this function.
@@ -28,6 +29,10 @@ export function projectContext(projectKey: string, direction: Direction): string
   }
   section('Pivot reason', 'The project lead explained this change.', direction.pivot_reason);
   section('Project goal', 'Use this intended outcome to decide which work belongs in scope.', direction.goal);
+  const repository = validateRepositoryUrl(direction.repository_url);
+  if (repository.ok) {
+    section('Repository URL', 'Confirm the repository before editing. Follow the project’s branch and access rules.', repository.url);
+  }
   section('Constraints', 'Keep the work within these limits.', direction.constraints);
   section('Agent instructions', 'Follow these working instructions.', direction.agent_instructions);
   section('Project success', 'Show evidence that the result meets these criteria.', direction.project_success);
