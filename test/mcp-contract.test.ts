@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 import { EXCHANGE_MIGRATIONS } from '../src/exchange-schema';
+import { CREATE_TASK_RECEIPTS } from '../src/task-schema';
 
 // Check the actual manifest the client discovers. A TypeScript unit test
 // calling a handler directly cannot catch a broken action key or a field
@@ -20,6 +21,9 @@ const spec = readFileSync('docs/architecture/contract.md', 'utf8');
 
 const expected = [
   { key: 'get-direction', handler: 'getDirection', required: ['projectKey'], optional: [] },
+  { key: 'list-tasks', handler: 'listTasks', required: ['projectKey'], optional: ['status', 'limit', 'nextPageToken'] },
+  { key: 'create-task', handler: 'createTask', required: ['projectKey', 'summary', 'directionVersion', 'submissionId'],
+    optional: ['description'] },
   { key: 'list-handoffs', handler: 'listHandoffs', required: ['issueKey'], optional: ['toAi', 'status', 'limit'] },
   { key: 'post-handoff', handler: 'postHandoff',
     required: ['issueKey', 'fromAi', 'toAi', 'summary', 'nextPrompt', 'directionVersion', 'submissionId'],
@@ -74,6 +78,14 @@ test('SQL: every field from v001–v003 is shown on the original diagram', () =>
     assert.ok(expectedFields.length > 0);
     assert.deepEqual(shownFields.sort(), expectedFields.sort(), table);
   }
+});
+
+test('SQL: task receipts v018 have their own documented fields after the original schema', () => {
+  const row = spec.split(/\r?\n/).find(line => line.startsWith('| `task_receipts` |'));
+  assert.ok(row);
+  const fields = [...CREATE_TASK_RECEIPTS.matchAll(/^\s*(\w+)\s+(?:CHAR|VARCHAR)\(/gm)].map(match => match[1]);
+  assert.deepEqual(fields, ['request_key', 'fingerprint', 'issue_key']);
+  assert.deepEqual([...row.split('|')[3].matchAll(/`(\w+)`/g)].map(match => match[1]), fields);
 });
 
 test('SQL: each additional column appears under the right table in the exchange contract', () => {

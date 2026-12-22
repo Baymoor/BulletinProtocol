@@ -5,6 +5,7 @@ import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue, requ
 import type { Direction } from './contracts';
 import { pendingDecisions } from './decision-impact';
 import { activeDirection } from './direction';
+import { createJiraTask, listJiraTasks } from './jira-tasks';
 import { decisionHint, type PendingDecision } from './impact-rules';
 import { projectContext } from './project-context';
 import { MAX_HANDOFFS, readExchanges } from './exchange-read';
@@ -88,6 +89,11 @@ const tool = <Result>(name: string, handler: (input: Input, accountId: string) =
       return fail('INTERNAL_ERROR', 'The request failed. Check app consent and try again.');
     }
   };
+
+// Jira work items and Bulletin handoffs have separate lifecycles. These two
+// actions use Jira as the source of truth for the project's task list.
+export const listTasks = tool('list-tasks', listJiraTasks);
+export const createTask = tool('create-task', createJiraTask);
 
 // ---------- tool 1: get-direction ----------
 

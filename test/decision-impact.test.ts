@@ -948,9 +948,10 @@ test('CG-12 impact: a list still carries every field an older client reads', asy
 test('CG-12 impact: the new table is one additive step after v016, and it can run twice', () => {
   const names = migrations.map(step => step.name);
   assert.equal(new Set(names).size, names.length);
-  assert.deepEqual(names.slice(-impactSteps.length), impactSteps);
+  const firstImpact = names.indexOf(impactSteps[0]);
+  assert.deepEqual(names.slice(firstImpact, firstImpact + impactSteps.length), impactSteps);
   assert.deepEqual(impactSteps, ['v017_create_decision_impacts']);
-  assert.equal(names[names.length - impactSteps.length - 1].slice(0, 4), 'v016');
+  assert.equal(names[firstImpact - 1].slice(0, 4), 'v016');
   for (const [, ddl] of IMPACT_MIGRATIONS) {
     assert.match(ddl, /CREATE TABLE IF NOT EXISTS decision_impacts/);
     assert.doesNotMatch(ddl, /DROP|ALTER|AUTO_INCREMENT|FOREIGN KEY/i);
@@ -963,14 +964,14 @@ test('CG-12 impact: agents can change an impact through no tool, and the convent
   const { modules, permissions } = parse(readFileSync('manifest.yml', 'utf8'));
   const tools: string[] = modules['rovo:mcp'][0].tools;
   assert.deepEqual([...tools].sort(),
-    ['get-direction', 'list-attachments', 'list-handoffs', 'post-handoff', 'review-handoff', 'submit-result']);
+    ['create-task', 'get-direction', 'list-attachments', 'list-handoffs', 'list-tasks', 'post-handoff', 'review-handoff', 'submit-result']);
   const postAction = modules.action.find((item: { key: string }) => item.key === 'post-handoff');
   assert.equal(Object.keys(postAction.inputs).length, 10);
   const status: string = postAction.inputs.status.description;
   assert.ok(status.includes(BLOCKS_ALL_MARKER), status);
   assert.ok(status.length <= 255, String(status.length));
-  // The convention needs no new input and no new scope.
-  assert.deepEqual(permissions.scopes, ['read:jira-work']);
+  // Only the Jira task creation action requires the additional write scope.
+  assert.deepEqual(permissions.scopes, ['read:jira-work', 'write:jira-work']);
 
   const contract = readFileSync('docs/architecture/contract.md', 'utf8');
   for (const word of [BLOCKS_ALL_MARKER, 'pending_decisions', 'decision_impact', 'decision_hint', 'decision_impacts']) {

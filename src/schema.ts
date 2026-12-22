@@ -21,6 +21,7 @@ import { migrationRunner } from '@forge/sql';
 import { Queue } from '@forge/events';
 import { EXCHANGE_MIGRATIONS } from './exchange-schema';
 import { IMPACT_MIGRATIONS } from './impact-schema';
+import { CREATE_TASK_RECEIPTS } from './task-schema';
 
 export const CREATE_DIRECTIONS = `
   CREATE TABLE IF NOT EXISTS directions (
@@ -96,6 +97,8 @@ for (const [name, ddl] of DIRECTION_MIGRATIONS) {
 for (const [name, ddl] of IMPACT_MIGRATIONS) {
   migrations.enqueue(name, ddl);
 }
+
+migrations.enqueue('v018_create_task_receipts', CREATE_TASK_RECEIPTS);
 
 const queue = new Queue({ key: 'schema-migration-queue' });
 

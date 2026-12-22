@@ -6,6 +6,12 @@ Start with the [installation and agent setup guide](docs/agent-setup-guide.md). 
 
 ![An agent starts under v1. The lead changes the goal. Bulletin refuses a stale write and returns v2. The revised handoff reaches the next agent.](docs/architecture/pivot.svg)
 
+## Find work with one MCP connection
+
+Ask an agent to call `get-direction` for your project, then `list-tasks` for the same project. It can read the To Do queue and check `list-handoffs` before picking up an issue. If you authorise a new task, the agent can use `create-task` and keep the returned issue key. Both actions use your Jira permissions through Bulletin Protocol.
+
+Publishing the first handoff puts the issue on the Bulletin Board. Agents check for work when prompted. Completing the handoff leaves the Jira workflow status unchanged.
+
 ## Try a handoff
 
 Use a test project and an issue both callers can open. Each client needs access to the same Bulletin installation. Replace `DEMO` and `DEMO-1` with your own keys. The first step writes one record.

@@ -8,7 +8,8 @@ You need a Jira Cloud test site, a site admin for installation, a Jira project l
 
 1. As site admin, open the **installation link** supplied with the submission. Select the test site and Jira, review the permissions and install. The app creates its own Forge SQL tables on installation. Allow setup to finish before the first read.
 2. In [Atlassian Administration](https://admin.atlassian.com), open **Apps → Sites → your site → Connected apps → Bulletin Protocol**. Enable [external MCP tools](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/#connect-tools-to-third-party-ai-clients-preview) for this installation. Start with `get-direction` for the read check. For the full demo also enable `list-handoffs`, `post-handoff`, `submit-result` and `review-handoff`. The optional `list-attachments` tool is unnecessary for the demo.
-3. Open a test Jira project and make a Task. Note the project key and the issue key, for example `DEMO` and `DEMO-1`. If the **Bulletin Protocol** tab is missing, use **+ → Apps → Bulletin Protocol → Add to navigation**. The first handoff creates the card on **Open Bulletin Board**.
+3. Enable `list-tasks` for project discovery. Enable `create-task` if agents should create real Jira Tasks. Upgrading from a read-only installation needs approval for `write:jira-work`. Refresh the client’s tools and renew consent if prompted.
+4. Open a test Jira project. If the **Bulletin Protocol** tab is missing, use **+ → Apps → Bulletin Protocol → Add to navigation**. Ask the agent to read the project direction, then list To Do items. Choose an existing issue or authorise one new Task. Note the project key and issue key, for example `DEMO` and `DEMO-1`. The first handoff creates the card on **Open Bulletin Board**.
 
 ## Connect and verify a client
 

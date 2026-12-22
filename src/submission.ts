@@ -1,9 +1,9 @@
-// Candidate write contract for the three MCP operations. The sender chooses
+// Shared write contract for MCP operations. The sender chooses
 // one ID per intended action. Only a client preparing a NEW action may create
 // an ID. A server generating one on receipt would lose track of retries.
 import { createHash, randomUUID } from 'node:crypto';
 
-export type WriteAction = 'post-handoff' | 'submit-result' | 'review-handoff';
+export type WriteAction = 'post-handoff' | 'submit-result' | 'review-handoff' | 'create-task';
 type Fields = Readonly<Record<string, string | number | boolean>>;
 
 // Use a stable client operation ID where one exists. Otherwise generate a
