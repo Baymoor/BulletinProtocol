@@ -99,7 +99,7 @@ function ProjectPage() {
         <Stack space="space.100">
           <Label labelFor="agent-prompt">Prompt for a fresh agent session</Label>
           <TextArea id="agent-prompt" name="agentPrompt" testId="agent-prompt"
-            isReadOnly minimumRows={2} value={prompt} />
+            isReadOnly minimumRows={2} resize="vertical" value={prompt} />
           <Inline>
             <Button appearance="subtle" testId="context-toggle" onClick={() => setShowMarkdown(!showMarkdown)}>
               {showMarkdown ? 'Hide Markdown' : 'View Markdown sent to agents'}
@@ -109,7 +109,7 @@ function ProjectPage() {
             <Stack space="space.050">
               <Label labelFor="project-context">Project Context · v{direction.version}</Label>
               <TextArea id="project-context" name="projectContext" testId="project-context"
-                isReadOnly minimumRows={10} value={markdown} />
+                isReadOnly minimumRows={10} resize="vertical" value={markdown} />
               <Text size="small">Agents receive this Markdown when they call get-direction. Only the project lead can update it through Change direction.</Text>
             </Stack>
           )}

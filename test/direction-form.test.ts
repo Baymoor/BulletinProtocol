@@ -4,8 +4,8 @@
 // How this test file works (no extra test libraries or browser needed):
 // - We mock only the '@forge/react' boundary so every Forge UI Kit component
 //   renders as a plain React element node whose type name is the component string.
-// - We invoke DirectionForm directly as a pure function (proving it is stateless),
-//   expand nested function components, and assert on rendered text, validation rules,
+// - React's test renderer mounts the editor fields and their local layout switches.
+//   The snapshot retains event handlers so we can check validation rules,
 //   controlled values, conflict handling, duplicate-submit guards, and UI Kit compliance.
 //
 // Explicit scope limit:
@@ -15,6 +15,8 @@
 
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
+import { createElement } from 'react';
+import { create } from 'react-test-renderer';
 import type { Direction } from '../src/contracts';
 
 // Approved UI Kit component names imported by DirectionForm.tsx.
@@ -60,25 +62,11 @@ type DirectionFormProps = import('../src/frontend/DirectionForm').DirectionFormP
 interface RenderedElement {
   type: unknown;
   props?: Record<string, unknown>;
+  children?: unknown;
 }
 
 function isElement(value: unknown): value is RenderedElement {
   return typeof value === 'object' && value !== null && 'type' in value;
-}
-
-// Expand nested React function components into a tree of mocked UI Kit elements.
-function expand(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map(expand);
-  if (!isElement(node)) return node;
-  if (typeof node.type === 'function') {
-    const renderFn = node.type as (props: Record<string, unknown>) => unknown;
-    return expand(renderFn(node.props ?? {}));
-  }
-  const props = node.props ? { ...node.props } : {};
-  if ('children' in props) {
-    props.children = expand(props.children);
-  }
-  return { ...node, props };
 }
 
 // Visit every element node in an expanded tree.
@@ -89,9 +77,7 @@ function walk(node: unknown, visit: (element: RenderedElement) => void): void {
   }
   if (!isElement(node)) return;
   visit(node);
-  if (node.props && 'children' in node.props) {
-    walk(node.props.children, visit);
-  }
+  walk(node.children, visit);
 }
 
 // Find all elements matching a predicate.
@@ -129,10 +115,8 @@ function collectText(node: unknown): string {
       const propValue = node.props[key];
       if (typeof propValue === 'string' && propValue.length > 0) parts.push(propValue);
     }
-    if ('children' in node.props) {
-      const childText = collectText(node.props.children);
-      if (childText) parts.push(childText);
-    }
+    const childText = collectText(node.children);
+    if (childText) parts.push(childText);
   }
   return parts.join(' | ');
 }
@@ -221,7 +205,10 @@ function makeProps(overrides: Partial<DirectionFormProps> = {}) {
 }
 
 function render(props: DirectionFormProps): unknown {
-  return expand(DirectionForm(props));
+  const screen = create(createElement(DirectionForm, props));
+  const snapshot = screen.toJSON();
+  screen.unmount();
+  return snapshot;
 }
 
 function triggerFormSubmit(tree: unknown): void {

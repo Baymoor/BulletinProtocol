@@ -201,6 +201,93 @@ async function openPage() {
   };
 }
 
+test('CG-9: every direction box resizes vertically and only the goal stays in one box', async () => {
+  await publish(0);
+  const ui = await openPage();
+  try {
+    await ui.click('direction-steer');
+    assert.equal(ui.control('direction-goal-input').resize, 'vertical');
+    assert.equal(ui.count('direction-goal-toggle'), 0);
+    const fields = ['constraints', 'agent-instructions', 'project-success', 'taste', 'pivot-reason'];
+    const original = '  - First\r\n\r\n- Second  ';
+    for (const field of fields) {
+      const id = 'direction-' + field;
+      assert.equal(ui.control(id + '-input').resize, 'vertical');
+      await ui.edit(id + '-input', original);
+      assert.equal(ui.control(id + '-toggle').type, 'button');
+      await ui.click(id + '-toggle');
+      assert.equal(ui.control(id + '-line-1').value, '  - First');
+      assert.equal(ui.control(id + '-line-2').value, '');
+      assert.equal(ui.control(id + '-line-3').value, '- Second  ');
+      assert.equal(ui.control(id + '-line-1').minimumRows, 1);
+      assert.equal(ui.control(id + '-line-1').resize, 'vertical');
+      assert.equal(ui.control(id + '-line-3').resize, 'vertical');
+      assert.equal(ui.control(id + '-add').type, 'button');
+      assert.equal(ui.control(id + '-line-1-remove').type, 'button');
+    }
+    // Each layout is independent. A view change alone must preserve even the
+    // original CRLF characters, with no silent publication or new version.
+    for (const field of fields) {
+      const id = 'direction-' + field;
+      await ui.click(id + '-toggle');
+      assert.equal(ui.control(id + '-input').value, original);
+    }
+    const result = await read();
+    assert.ok(result.ready && result.direction.version === 1);
+  } finally { await ui.close(); }
+});
+
+test('CG-9: line edits reach the Jira preview and MCP as the same multiline text', async () => {
+  const ui = await openPage();
+  try {
+    await ui.click('direction-steer');
+    await ui.edit('direction-goal-input', 'Test local rendering');
+    await ui.click('direction-constraints-toggle');
+    await ui.edit('direction-constraints-line-1', 'Keep CPU support\nTemporary\nPreserve timing');
+    await ui.click('direction-constraints-line-2-remove');
+    assert.equal(ui.control('direction-constraints-line-2').value, 'Preserve timing');
+    await ui.click('direction-constraints-add');
+    assert.equal(ui.control('direction-constraints-line-3').value, '');
+    await ui.edit('direction-constraints-line-3', 'Keep the same seed');
+    const expected = 'Keep CPU support\nPreserve timing\nKeep the same seed';
+    await ui.click('direction-constraints-toggle');
+    assert.equal(ui.control('direction-constraints-input').value, expected);
+    await ui.click('direction-constraints-toggle');
+    await ui.submit();
+    await ui.click('context-toggle');
+    const result = await getDirection({ projectKey: 'CG' }, { principal: { accountId: 'reader' } });
+    assert.ok(result.ok && result.project_context);
+    assert.equal(result.direction.constraints, expected);
+    assert.equal(result.project_context, ui.control('project-context').value);
+    assert.ok(result.project_context.includes('> Keep CPU support\n> Preserve timing\n> Keep the same seed'));
+    await ui.click('direction-steer');
+    assert.equal(ui.control('direction-constraints-input').value, expected);
+  } finally { await ui.close(); }
+});
+
+test('CG-9: list limits include separators and the last empty row stays editable', async () => {
+  await publish(0);
+  const ui = await openPage();
+  try {
+    await ui.click('direction-steer');
+    await ui.click('direction-pivot-reason-toggle');
+    assert.equal(ui.control('direction-submit-button').isDisabled, true);
+    await ui.edit('direction-pivot-reason-line-1', 'a'.repeat(998));
+    await ui.click('direction-pivot-reason-add');
+    await ui.edit('direction-pivot-reason-line-2', 'bc');
+    assert.equal(ui.count('direction-pivot-reason-error'), 1);
+    assert.equal(ui.control('direction-submit-button').isDisabled, true);
+    await ui.edit('direction-pivot-reason-line-2', 'b');
+    assert.equal(ui.control('direction-submit-button').isDisabled, false);
+    await ui.click('direction-pivot-reason-line-1-remove');
+    await ui.click('direction-pivot-reason-line-1-remove');
+    assert.equal(ui.control('direction-pivot-reason-line-1').value, '');
+    assert.equal(ui.control('direction-submit-button').isDisabled, true);
+    await ui.edit('direction-pivot-reason-line-1', 'New brief');
+    assert.equal(ui.control('direction-submit-button').isDisabled, false);
+  } finally { await ui.close(); }
+});
+
 test('CG-11: project setup reopens without writes and uses a different test ID after a remount', async () => {
   const ui = await openPage();
   let marker: string;
@@ -268,6 +355,7 @@ test('CG-9: only published text reaches the same versioned Markdown in Jira and 
     assert.match(ui.control('agent-prompt').value, /get-direction for CG/);
     assert.doesNotMatch(ui.control('agent-prompt').value, /A useful report/);
     assert.equal(ui.control('agent-prompt').isReadOnly, true);
+    assert.equal(ui.control('agent-prompt').resize, 'vertical');
     await ui.click('context-toggle');
     const seen = await readMcp();
     assert.ok(seen.ok && seen.project_context);
@@ -276,6 +364,7 @@ test('CG-9: only published text reaches the same versioned Markdown in Jira and 
     const md = seen.project_context;
     assert.equal(ui.control('project-context').value, md);
     assert.equal(ui.control('project-context').isReadOnly, true);
+    assert.equal(ui.control('project-context').resize, 'vertical');
     assert.match(md, /^# Project Context · CG · v1\n/);
     assert.match(md, /> A useful report\n>\n> ## Notes/);
     assert.match(md, /Initial direction published as v1/);

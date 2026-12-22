@@ -155,6 +155,23 @@ function isHumanDecisionRequest(handoff: PanelHandoff): boolean {
   return handoff.status === 'blocked' && handoff.toAi.trim().toLowerCase() === 'human';
 }
 
+// Jira collapses newlines inside a single Text element. Display each saved
+// line separately and give paragraphs a wider gap, without rewriting the draft.
+function DirectionText({ value, bold = false }: { value: string; bold?: boolean }) {
+  const paragraphs = value.replace(/\r\n?/g, '\n').split(/\n(?:[ \t]*\n)+/);
+  return (
+    <Stack space="space.100">
+      {paragraphs.map((paragraph, index) => (
+        <Stack key={index} space="space.025">
+          {paragraph.split('\n').map((line, row) => (
+            <Text key={row} weight={bold ? 'semibold' : 'regular'}>{line}</Text>
+          ))}
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
 // Renders one labeled detail block inside the Project Direction card.
 function DirectionField({ label, value }: { label: string; value: string }) {
   return (
@@ -162,7 +179,7 @@ function DirectionField({ label, value }: { label: string; value: string }) {
       <Text size="small" weight="semibold" color="color.text.subtle">
         {label}
       </Text>
-      <Text>{value}</Text>
+      <DirectionText value={value} />
     </Stack>
   );
 }
@@ -381,7 +398,7 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
                   </Text>
                 )}
               </Inline>
-              <Text weight="semibold">{goal}</Text>
+              <DirectionText value={goal} bold />
             </Stack>
 
             {constraints && <DirectionField label="Constraints" value={constraints} />}
@@ -399,7 +416,7 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
                   <Inline space="space.100" alignBlock="center">
                     <Lozenge appearance="moved">Pivot reason</Lozenge>
                   </Inline>
-                  <Text>{pivotReason}</Text>
+                  <DirectionText value={pivotReason} />
                 </Stack>
               </Box>
             )}
