@@ -3,6 +3,7 @@ import { makeInvoke } from '@forge/bridge';
 import { Badge, Box, Button, Heading, Inline, Link, Lozenge, SectionMessage, Stack, Text, xcss } from '@forge/react';
 import type { BoardData, BoardItem, BoardLane, ProjectResolvers } from '../contracts';
 import IssueWorkspace from './IssueWorkspace';
+import type { HandoffLink } from './handoff-link';
 
 const invoke = makeInvoke<ProjectResolvers>();
 const columns = [
@@ -43,9 +44,15 @@ function WorkCard({ item, onOpen }: { item: BoardItem; onOpen: () => void }) {
   );
 }
 
-export default function BulletinBoard({ onClose }: { onClose: () => void }) {
+interface Selection {
+  issueKey: string;
+  handoffId?: number;
+  clear?: () => void;
+}
+
+export default function BulletinBoard({ onClose, initialLink }: { onClose: () => void; initialLink: HandoffLink | null }) {
   const [data, setData] = useState<BoardData | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Selection | null>(initialLink);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (selected) return;
@@ -59,10 +66,18 @@ export default function BulletinBoard({ onClose }: { onClose: () => void }) {
   // Expanding a card rechecks access. Returning reloads the board so a
   // decision can move the card without editing Jira's own workflow.
   if (selected) {
+    const { issueKey, handoffId } = selected;
+    const select = (next: Selection | null) => {
+      setSelected(next);
+      selected.clear?.();
+    };
     return (
       <Stack space="space.200">
-        <Heading as="h2" size="medium">Bulletin Board · {selected}</Heading>
-        <IssueWorkspace key={selected} card={{ issueKey: selected, onClose: () => setSelected(null) }} />
+        <Heading as="h2" size="medium">Bulletin Board · {issueKey}</Heading>
+        <IssueWorkspace key={issueKey + '-' + (handoffId ?? 'all')} card={{
+          issueKey, handoffId, onClose: () => select(null),
+          onShowAll: handoffId ? () => select({ issueKey }) : undefined,
+        }} />
       </Stack>
     );
   }
@@ -103,7 +118,7 @@ export default function BulletinBoard({ onClose }: { onClose: () => void }) {
                     {items.map(item => (
                       <WorkCard key={item.issueKey} item={item} onOpen={() => {
                         setData(null);
-                        setSelected(item.issueKey);
+                        setSelected({ issueKey: item.issueKey });
                       }} />
                     ))}
                   </Stack>

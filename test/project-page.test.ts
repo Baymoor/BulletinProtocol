@@ -53,7 +53,13 @@ mock.module('@forge/react', { exports: {
   xcss: (style: unknown) => style,
   ...Object.fromEntries(uiKit.map(name => [name, name])),
 } });
-mock.module('@forge/bridge', { exports: { makeInvoke: () => invoke } });
+mock.module('@forge/bridge', { exports: {
+  makeInvoke: () => invoke,
+  view: {
+    createHistory: async () => ({ location: { pathname: '/', search: '' } }),
+    getContext: async () => ({ extension: {} }),
+  },
+} });
 
 const { CREATE_DIRECTIONS, DIRECTION_MIGRATIONS }: typeof import('../src/schema') = require('../src/schema');
 const { handler }: typeof import('../src/project') = require('../src/project');

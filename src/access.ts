@@ -1,7 +1,8 @@
 import { asUser, route, type Route } from '@forge/api';
+import { ISSUE_KEY } from './contracts';
+export { ISSUE_KEY };
 
 export const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,31}$/;
-export const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,31}-[1-9][0-9]{0,9}$/;
 
 export class AccessDenied extends Error {}
 

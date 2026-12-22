@@ -16,6 +16,7 @@ import {
   EmptyState,
   Heading,
   Inline,
+  Link,
   Lozenge,
   SectionMessage,
   Stack,
@@ -39,6 +40,7 @@ export interface DirectionOverviewProps {
   refreshing: boolean;
   onRefresh: () => void;
   onSteer?: () => void;
+  focused?: boolean;
   onAnswer?: (question: PanelHandoff) => void;
   onChangeImpact?: (handoffId: number, blocksAll: boolean) => void;
 }
@@ -276,6 +278,12 @@ function HandoffCard({ handoff, hasResult, onAnswer, onChangeImpact }: {
           {/* Main brief summary written by the sending agent or developer (with inline HTTPS fallback) */}
           <InlineReferenceText text={handoff.summary} />
 
+          {handoff.boardUrl && (
+            <Text>
+              <Link href={handoff.boardUrl} openNewTab>{`Open handoff #${handoff.id} on Bulletin Board`}</Link>
+            </Text>
+          )}
+
           {/* Next step or blocking question for the intended recipient */}
           <Stack space="space.025">
             <Text size="small" weight="semibold" color="color.text.subtle">
@@ -438,7 +446,7 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
   );
 }
 
-function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer, onAnswer, onChangeImpact }: DirectionOverviewProps) {
+function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer, onAnswer, onChangeImpact, focused }: DirectionOverviewProps) {
   const blockedHandoffs = handoffs.filter((handoff) => handoff.status === 'blocked');
   const prePivotCount = handoffs.filter((handoff) => handoff.prePivot).length;
   // An ordinary result follows its original in time and appears above it
@@ -451,7 +459,8 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer
 
   return (
     <Stack space="space.250" testId="direction-overview">
-      <DirectionSummary direction={direction} refreshing={refreshing} onRefresh={onRefresh} onSteer={onSteer} />
+      {/* A direct link should put the selected thread above a long project brief. */}
+      {!focused && <DirectionSummary direction={direction} refreshing={refreshing} onRefresh={onRefresh} onSteer={onSteer} />}
 
       {/* Blocked work / decision alert banner: highlights items awaiting human intervention */}
       {blockedHandoffs.length > 0 && (
@@ -480,10 +489,11 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer
         <Inline spread="space-between" alignBlock="center" shouldWrap space="space.100">
           <Inline space="space.100" alignBlock="center">
             <Heading as="h3" size="small">
-              Issue Handoffs
+              {focused ? 'Linked handoff' : 'Issue Handoffs'}
             </Heading>
             <Badge appearance="default">{handoffs.length}</Badge>
           </Inline>
+          {focused && <Button appearance="subtle" iconBefore="refresh" isDisabled={refreshing} onClick={onRefresh}>Refresh</Button>}
           {prePivotCount > 0 && (
             <Lozenge appearance="moved">
               {prePivotCount} pre-pivot in history
