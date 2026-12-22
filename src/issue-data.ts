@@ -24,8 +24,12 @@ function validCaller(caller: IssueCaller): caller is { accountId: string; projec
     && typeof issueKey === 'string' && ISSUE_KEY.test(issueKey) && issueKey.split('-')[0] === projectKey;
 }
 
-export async function loadIssue(caller: IssueCaller): Promise<PanelData> {
+export async function loadIssue(caller: IssueCaller, handoffId?: number): Promise<PanelData> {
   if (!validCaller(caller)) return { ready: false };
+  // A shared URL only selects a record. Never use it to establish access.
+  if (handoffId !== undefined && (!Number.isSafeInteger(handoffId) || handoffId < 1)) {
+    return { ready: false };
+  }
   const { issueKey, accountId } = caller;
   let stage = 'issue access';
   try {
@@ -37,7 +41,8 @@ export async function loadIssue(caller: IssueCaller): Promise<PanelData> {
     const direction = await activeDirection(projectKey);
 
     stage = 'handoffs';
-    const rows = await readExchanges(issueKey, projectKey, { panel: true, limit: 20 });
+    const rows = await readExchanges(issueKey, projectKey, { panel: true, limit: 20, handoffId });
+    if (handoffId !== undefined && !rows.length) return { ready: false };
     stage = 'decision impact';
     const hasQuestion = rows.some(row => row.status === 'blocked' && row.to_ai === 'human');
     // Use the same assessment as list-handoffs. Read all visible questions

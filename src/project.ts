@@ -53,7 +53,7 @@ function boardCaller({ context, payload }: Request<{ issueKey: string }>) {
 
 export const handler = makeResolver<ProjectResolvers>({
   getProjectData, saveProjectDirection, getBoard,
-  getBoardItem: request => loadIssue(boardCaller(request)),
+  getBoardItem: request => loadIssue(boardCaller(request), request.payload?.handoffId),
   changeBoardImpact: request => changeIssueImpact(boardCaller(request), request.payload),
   answerBoardDecision: (request: Request<BoardDecisionInput>) =>
     answerIssueQuestion(boardCaller(request), request.payload),

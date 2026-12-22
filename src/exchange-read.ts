@@ -72,7 +72,7 @@ async function linksFor(column: 'handoff_id' | 'reply_id', ids: number[]) {
 // Rank before LIMIT, so recent traffic cannot bury a result awaiting review.
 export async function readExchanges(
   issueKey: string, projectKey: string,
-  options: { limit: number; toAi?: string; status?: string; panel?: boolean },
+  options: { limit: number; toAi?: string; status?: string; panel?: boolean; handoffId?: number },
 ) {
   // Keep the numeric LIMIT used by the original Jira panel and MCP reader.
   // Validate this single literal here, even when a caller has already
@@ -82,7 +82,13 @@ export async function readExchanges(
     throw new RangeError('Invalid handoff page size');
   }
   const where = ['h.issue_key = ?', 'h.project_key = ?', 'h.published = 1'];
-  const params = [issueKey, projectKey];
+  const params: (string | number)[] = [issueKey, projectKey];
+  // A saved link should still find an older handoff after it leaves the
+  // 20-row timeline. Keep the issue, project and publication filters above.
+  if (options.handoffId !== undefined) {
+    where.push('h.id = ?');
+    params.push(options.handoffId);
+  }
   // The review is the durable decision. An interrupted update of the
   // handoff's cached status must not reopen an already reviewed request.
   const status = `CASE WHEN v.id IS NOT NULL OR (${HAS_LEAD_ANSWER}) THEN 'done' ELSE h.status END`;

@@ -21,11 +21,14 @@ const boardInvoke = makeInvoke<ProjectResolvers>();
 // the panel. Different bridge actions keep each trusted Jira context intact.
 interface BoardCard {
   issueKey: string;
+  handoffId?: number;
+  onShowAll?: () => void;
   onClose: () => void;
 }
 
 export default function IssueWorkspace({ card }: { card?: BoardCard }) {
   const issueKey = card?.issueKey;
+  const handoffId = card?.handoffId;
   const [data, setData] = useState<PanelData | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -46,13 +49,13 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
     // Never let an earlier request restore protected content after a failed retry.
     let active = true;
     setRefreshing(true);
-    const request = issueKey ? boardInvoke('getBoardItem', { issueKey }) : invoke('getPanelData');
+    const request = issueKey ? boardInvoke('getBoardItem', { issueKey, handoffId }) : invoke('getPanelData');
     request
       .then(result => { if (active) setData(result); })
       .catch(() => { if (active) setData({ ready: false }); })
       .finally(() => { if (active) setRefreshing(false); });
     return () => { active = false; };
-  }, [attempt, issueKey]);
+  }, [attempt, issueKey, handoffId]);
 
   // A conflict or a cancellation may leave a different goal active in Jira.
   // Fetch it again instead of restoring the snapshot used to open the form.
@@ -142,7 +145,9 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
     return (
       <SectionMessage appearance="warning">
         {card && <Button onClick={card.onClose}>Back to board</Button>}
-        <Text>Unable to load this issue. Check your Jira access and app connection.</Text>
+        <Text>{handoffId
+          ? 'This handoff is unavailable. Check the link or your Jira access.'
+          : 'Unable to load this issue. Check your Jira access and app connection.'}</Text>
         <Button isDisabled={refreshing} onClick={refresh}>Try again</Button>
       </SectionMessage>
     );
@@ -200,6 +205,7 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
       {card && (
         <Inline alignBlock="center" shouldWrap space="space.150">
           <Button testId="board-back" isDisabled={saving} onClick={card.onClose}>Back to board</Button>
+          {card.onShowAll && <Button testId="board-all" isDisabled={saving} onClick={card.onShowAll}>View issue handoffs</Button>}
           <Link href={'/browse/' + card.issueKey}>Open {card.issueKey} in Jira</Link>
         </Inline>
       )}
@@ -224,6 +230,7 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
         </SectionMessage>
       )}
       <DirectionOverview
+        focused={handoffId !== undefined}
         direction={data.direction}
         handoffs={data.handoffs}
         refreshing={refreshing || saving}

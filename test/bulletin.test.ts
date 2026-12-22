@@ -112,7 +112,10 @@ const prepare = (sql: string) => ({
   }),
 });
 
-mock.module('@forge/api', { exports: { asUser: () => ({ requestJira }), route: String.raw } });
+mock.module('@forge/api', { exports: {
+  asUser: () => ({ requestJira }), route: String.raw,
+  getAppContext: () => ({ appAri: { appId: 'test-app' }, environmentAri: { environmentId: 'test-env' } }),
+} });
 mock.module('@forge/sql', { exports: {
   sql: { prepare },
   migrationRunner: { enqueue(name: string, ddl: string) { migrations.push({ name, ddl }); return this; } },
@@ -140,7 +143,7 @@ function invoke(functionKey: string, payload?: unknown) {
   const projectCall = ['getProjectData', 'getBoard', 'getBoardItem', 'answerBoardDecision', 'changeBoardImpact'].includes(functionKey);
   let call = projectCall ? onProject(functionKey, payload) : handler({
     call: { functionKey, payload },
-    context: { extension: { issue: { key: 'CG-8' }, project: { key: 'CG' } } },
+    context: { extension: { issue: { key: 'CG-8' }, project: { key: 'CG', type: 'software' } } },
   }, actor);
   if (functionKey === loseResponseTo) {
     loseResponseTo = undefined;
@@ -154,7 +157,21 @@ mock.module('@forge/react', { exports: {
   xcss: (style: unknown) => style,
   ...Object.fromEntries(uiKit.map(name => [name, name])),
 } });
-mock.module('@forge/bridge', { exports: { makeInvoke: () => invoke } });
+let boardSearch: string;
+let historyUnavailable: boolean;
+mock.module('@forge/bridge', { exports: {
+  makeInvoke: () => invoke,
+  view: {
+    createHistory: async () => {
+      if (historyUnavailable) throw new Error('History is unavailable');
+      return {
+        location: { pathname: '/', search: boardSearch },
+        replace: ({ search }: { search: string }) => { boardSearch = search; },
+      };
+    },
+    getContext: async () => ({ extension: { location: 'https://example.atlassian.net/page' + boardSearch } }),
+  },
+} });
 
 require('../src/schema');
 const { storeReferences }: typeof import('../src/handoff-store') = require('../src/handoff-store');
@@ -182,6 +199,8 @@ const reviewFor = (handoffId: number) => ({
 });
 
 beforeEach(() => {
+  boardSearch = '';
+  historyUnavailable = false;
   taskSearches = [];
   taskCreates = [];
   loseCreateResponse = false;
@@ -1330,6 +1349,7 @@ async function openPanel(element = panelElement) {
   const isA = (kind: string) => (node: ReactTestInstance) => String(node.type) === kind;
   return {
     shown,
+    links: () => screen.root.findAll(isA('Link')).map(link => link.props.href),
     click: (testId: string) => does(() => screen.root.findByProps({ testId }).props.onClick()),
     clickButton: (label: RegExp) =>
       does(() => screen.root.find(node => isA('Button')(node) && label.test(textOf(node))).props.onClick()),
@@ -1362,6 +1382,85 @@ const boardAnswer = (handoffId: number, extra: Record<string, unknown> = {}, use
   onProject('answerBoardDecision', {
     ...issue, handoffId, decision: 'Use links.', nextStep: 'Update the spec.', directionVersion: 0, ...extra,
   }, user) as Promise<import('../src/contracts').DecisionResult>;
+
+test('Board links: follow an old Jira handoff to its own result and review, then return to the issue', async () => {
+  const first = await postHandoff(handoff, actor);
+  assert.ok(first.ok);
+  const id = first.handoff_id;
+  const result = await submitResult(resultFor(id), colleague);
+  const review = await reviewHandoff(reviewFor(id), actor);
+  assert.ok(result.ok && review.ok);
+  const second = await postHandoff(handoff, actor);
+  assert.ok(second.ok);
+  const jira = await openPanel();
+  try {
+    const root = '/jira/software/projects/CG/apps/test-app/test-env?bpIssue=CG-8&bpHandoff=';
+    assert.deepEqual(jira.links(), [root + second.handoff_id, root + id]);
+    boardSearch = new URL(jira.links()[1], 'https://example.atlassian.net').search;
+  } finally { await jira.close(); }
+
+  // The link remains useful even once the normal view has 20 newer items.
+  for (let i = 0; i < 20; i++) assert.ok((await postHandoff(handoff, actor)).ok);
+  const board = await openPanel(projectElement);
+  try {
+    assert.deepEqual(board.cards(), [id]);
+    assert.deepEqual(board.links(), ['/browse/CG-8']);
+    assert.equal(board.shown('handoff-' + id + '-result-' + result.reply_id).length, 1);
+    assert.equal(board.shown('handoff-' + id + '-review-' + review.reply_id).length, 1);
+    assert.ok(board.labels(id).includes('Accepted'));
+    await board.clickButton(/^Refresh$/);
+    assert.deepEqual(board.cards(), [id]);
+    await board.click('board-all');
+    assert.equal(boardSearch, '');
+    assert.equal(board.cards().length, 20);
+    assert.ok(!board.cards().includes(id));
+    await board.click('board-back');
+    assert.equal(board.shown('work-CG-8').length, 1);
+    await board.click('board-context');
+    assert.equal(board.shown('open-board').length, 1);
+  } finally { await board.close(); }
+});
+
+test('Board links: a hidden, unpublished, mismatched or invalid target cannot reveal a handoff', async () => {
+  const id = await askHuman();
+  const read = (handoffId: unknown, issueKey = 'CG-8') => onProject('getBoardItem', { issueKey, handoffId });
+  for (const invalid of [null, 0, -1, 1.5, '1', '1 OR 1=1', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.deepEqual(await read(invalid), { ready: false });
+  }
+  assert.deepEqual(await read(id, 'CG-9'), { ready: false });
+  assert.deepEqual(await read(id, 'EIA-1'), { ready: false });
+  deniedIssue = 'CG-8';
+  const before = statements;
+  assert.deepEqual(await read(id), { ready: false });
+  assert.equal(statements, before);
+  deniedIssue = undefined;
+  database.prepare('UPDATE handoffs SET published = 0 WHERE id = ?').run(id);
+  assert.deepEqual(await read(id), { ready: false });
+});
+
+test('Board links: the Jira URL opens the right lead question even without bridge history', async () => {
+  const id = await askHuman();
+  await askHuman();
+  historyUnavailable = true;
+  boardSearch = '?bpIssue=CG-8&bpHandoff=' + id;
+  const board = await openPanel(projectElement);
+  try {
+    assert.deepEqual(board.cards(), [id]);
+    assert.equal(board.shown('answer-' + id).length, 1);
+    await board.click('board-back');
+    assert.equal(board.shown('work-CG-8').length, 1);
+  } finally { await board.close(); }
+});
+
+test('Board links: unrelated, malformed and cross-project URLs keep the normal project landing page', async () => {
+  for (const query of ['tab=other', 'bpIssue=XX-1&bpHandoff=2', 'bpIssue=CG-8&bpHandoff=1.5',
+    'bpIssue=CG-8&bpHandoff=2&bpHandoff=3', 'bpIssue=CG-8&bpHandoff=9007199254740992']) {
+    boardSearch = '?' + query;
+    const board = await openPanel(projectElement);
+    try { assert.equal(board.shown('open-board').length, 1); }
+    finally { await board.close(); }
+  }
+});
 
 test('Board: one card per issue, a result awaits review and only a published request reopens completed work', async () => {
   assert.deepEqual(await boardCards(), []);
@@ -1707,8 +1806,9 @@ test('CG-13: an inline link reaches the second reader and the issue panel exactl
   try {
     const [card] = ui.shown('handoff-card-' + sent.handoff_id);
     const links = card.findAll(node => String(node.type) === 'Link');
-    assert.deepEqual(links.map(link => link.props.href), [url]);
-    assert.ok(links[0].props.openNewTab);
+    const boardUrl = '/jira/software/projects/CG/apps/test-app/test-env?bpIssue=CG-8&bpHandoff=' + sent.handoff_id;
+    assert.deepEqual(links.map(link => link.props.href), [url, boardUrl]);
+    assert.ok(links.every(link => link.props.openNewTab));
     assert.ok(textOf(card).includes('Check ' + url + '.'));
   } finally { await ui.close(); }
 });

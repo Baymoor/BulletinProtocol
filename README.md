@@ -12,6 +12,8 @@ Ask an agent to call `get-direction` for your project, then `list-tasks` for the
 
 Publishing the first handoff puts the issue on the Bulletin Board. Agents check for work when prompted. Completing the handoff leaves the Jira workflow status unchanged.
 
+In the Jira work item, open the **Bulletin Protocol** panel and select **Open handoff #… on Bulletin Board**. The thread opens in a new tab with its result and review, when available. Choose **View issue handoffs** to see other work, or **Open … in Jira** to return to the issue. Anyone following a shared link still needs access to the issue.
+
 ## Try a handoff
 
 Use a test project and an issue both callers can open. Each client needs access to the same Bulletin installation. Replace `DEMO` and `DEMO-1` with your own keys. The first step writes one record.

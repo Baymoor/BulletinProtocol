@@ -1,5 +1,7 @@
 // Both the Jira panel and its backend resolver use this wire format. Keep it
 // serialisable: the bridge transfers plain data, including dates as strings.
+export const ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,31}-[1-9][0-9]{0,9}$/;
+
 export type HandoffStatus = 'open' | 'blocked' | 'done';
 
 export interface Direction {
@@ -34,6 +36,8 @@ export interface PanelReply {
 
 export interface PanelHandoff {
   id: number;
+  // Only the Jira issue panel needs an outbound link to the board.
+  boardUrl?: string;
   // An older panel payload may omit this. The resolver checks the linked
   // request belongs to the same Jira issue before exposing its number.
   replyTo?: number | null;
@@ -149,7 +153,7 @@ export type BoardDecisionInput = DecisionInput & { issueKey: string };
 
 export type ProjectResolvers = {
   getBoard: () => BoardData;
-  getBoardItem: (input: { issueKey: string }) => PanelData;
+  getBoardItem: (input: { issueKey: string; handoffId?: number }) => PanelData;
   answerBoardDecision: (input: BoardDecisionInput) => DecisionResult;
   changeBoardImpact: (input: ImpactInput & { issueKey: string }) => ImpactResult;
   getProjectData: (input: { earlierVersion?: number }) => ProjectData;

@@ -7,6 +7,7 @@ import { DirectionSummary } from './DirectionOverview';
 import { projectContext } from '../project-context';
 import BulletinBoard from './BulletinBoard';
 import AgentSetup from './AgentSetup';
+import { readHandoffLink, type HandoffLink } from './handoff-link';
 
 const invoke = makeInvoke<ProjectResolvers>();
 const historyStyle = xcss({
@@ -22,6 +23,17 @@ function ProjectPage() {
   const [copyFrom, setCopyFrom] = useState<Direction | null>(null);
   const [showMarkdown, setShowMarkdown] = useState(false);
   const [showBoard, setShowBoard] = useState(false);
+  const [link, setLink] = useState<HandoffLink | null>();
+
+  // Read the URL once, in parallel with Project Context. A normal project
+  // visit must not load a board card or interrupt an editor on refresh.
+  useEffect(() => {
+    let active = true;
+    readHandoffLink().catch(() => null).then(target => {
+      if (active) setLink(target);
+    });
+    return () => { active = false; };
+  }, []);
 
   // Load a single historical version only when a viewer requests it.
   // Never bring back data from a slower, superseded request.
@@ -38,7 +50,7 @@ function ProjectPage() {
     setRefreshing(true);
     setRequest(earlierVersion === undefined ? {} : { earlierVersion });
   };
-  if (!data) return <Text>Loading project direction…</Text>;
+  if (!data || link === undefined) return <Text>Loading project direction…</Text>;
   if (!data.ready) {
     return (
       <SectionMessage appearance="warning" title="Project direction unavailable">
@@ -48,9 +60,11 @@ function ProjectPage() {
     );
   }
 
-  if (showBoard) {
-    return <BulletinBoard onClose={() => {
+  const initialLink = link?.issueKey.startsWith(data.projectKey + '-') ? link : null;
+  if (initialLink || showBoard) {
+    return <BulletinBoard initialLink={initialLink} onClose={() => {
       // Recheck the direction and the viewer before showing project data again.
+      setLink(null);
       setShowBoard(false);
       setData(null);
       load();
