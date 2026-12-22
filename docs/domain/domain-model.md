@@ -4,6 +4,8 @@
 
 **One direction guides a Jira project. One Bulletin Board card groups the handoffs on a Jira work item.** Each handoff remembers the direction version its sender used. A recipient can see what changed even when the agents work in separate conversations.
 
+![The project lead steers the project with one direction. Claude posts a handoff on a Jira work item. Gemini submits a result based on the current version and Claude accepts it. Jira owns the work item and its status.](domain-overview.svg)
+
 [Follow a handoff from request to review](../architecture/handoff-flow.svg) · [See the Forge SQL relationships](../architecture/forge-sql.svg)
 
 ## 1. Shared terms

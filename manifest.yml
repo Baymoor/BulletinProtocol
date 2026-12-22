@@ -325,7 +325,8 @@ modules:
         function: panelResolver
       render: native
       title: Bulletin Protocol
-      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      # The file panel-icon.svg in the resource "brand", listed under resources below.
+      icon: resource:brand;panel-icon.svg
 
   # A separate resolver lets this view work without a Jira issue. It exposes
   # only direction reads and lead-checked saves.
@@ -336,6 +337,7 @@ modules:
         function: projectResolver
       render: native
       title: Bulletin Protocol
+      icon: resource:brand;panel-icon.svg
 
   # ---- Forge SQL (new app: forge install. Later module or scope changes: forge install --upgrade) ----
   sql:
@@ -391,6 +393,9 @@ resources:
     path: src/frontend/index.tsx
   - key: project-page
     path: src/frontend/project.tsx
+  # Only the icon that Jira shows. The logos and other pictures stay in docs/brand.
+  - key: brand
+    path: static/brand
 
 permissions:
   scopes:

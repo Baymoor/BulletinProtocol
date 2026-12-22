@@ -1,224 +1,369 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1384" height="1300" viewBox="0 0 1384 1300" role="img" aria-labelledby="title desc">
-  <title id="title">How a handoff keeps its context · Forge SQL through v019</title>
-  <desc id="desc">The app matches each handoff to a project and direction version. A handoff can have one result and one review, many lead impact changes and many Jira attachment records. Each HTTPS reference belongs to a handoff or a reply. A separate receipt protects Jira task creation. PK marks primary keys and a question mark marks a nullable column.</desc>
-  <style>
-    text { font-family: 'Segoe UI', Arial, sans-serif; fill: #162a48 }
-    .over { fill: #2856a4; font-weight: 700; font-size: 15px; letter-spacing: 2px }
-    .title { font-weight: 700; font-size: 34px }
-    .intro { font-size: 19px; fill: #405573 }
-    .card { fill: white; stroke: #c7d4e5; stroke-width: 1.5 }
-    .table,.field,.type,.num { font-family: Consolas, monospace }
-    .table { font-size: 23px; font-weight: 700; fill: white }
-    .field { font-size: 18px }
-    .pk,.key { font-weight: 700; fill: #174eab }
-    .key { font-size: 13px }
-    .type { font-size: 16px; text-anchor: end; fill: #425675 }
-    .caption { font-size: 17px; font-weight: 600 }
-    .note { font-size: 16px; fill: #344c6e }
-    .wire { fill: none; stroke: #627fa6; stroke-width: 2.5; stroke-linejoin: round }
-    .num { font-size: 16px; font-weight: 700; text-anchor: middle; fill: #284974 }
-    .verb { font-size: 15px; font-weight: 600; text-anchor: middle; fill: #425675 }
-  </style>
-  <rect width="1384" height="1300" rx="18" fill="#f3f7fc"/>
-  <text class="over" x="32" y="38">BULLETIN PROTOCOL  /  FORGE SQL  /  V001–V019</text>
-  <text class="title" x="32" y="81">How a handoff keeps its context</text>
-  <text class="intro" x="32" y="114">Start with handoffs. The project key and direction version identify the goal at the time of each request.</text>
-  <text class="note" text-anchor="end" x="1352" y="78">PK   Primary key     ·     ?   Nullable</text>
-  <text class="note" text-anchor="end" x="1352" y="109">0..*   Zero or more records</text>
-
-  <!-- Counts at each end are the number of rows on that side per row on the opposite side. -->
-  <g>
-    <path class="wire" d="M412 279H502 M412 680H502 M882 279H972 M692 717V854 M1162 717V854 M882 590H927V962H972"/>
-    <text class="num" x="433" y="269">0..1</text><text class="num" x="481" y="269">0..*</text>
-    <text class="verb" x="457" y="302">guides</text>
-    <text class="num" x="433" y="670">0..*</text><text class="num" x="481" y="670">1</text>
-    <text class="verb" x="457" y="703">impact</text>
-    <text class="num" x="903" y="269">1</text><text class="num" x="951" y="269">0..2</text>
-    <text class="verb" x="927" y="302">receives</text>
-    <text class="num" x="710" y="743">1</text><text class="num" x="721" y="841">0..*</text>
-    <text class="verb" x="756" y="790">attachments</text>
-    <text class="num" x="1191" y="743">0..1</text><text class="num" x="1191" y="841">0..*</text>
-    <text class="verb" x="1227" y="790">reply links</text>
-    <text class="num" x="904" y="580">0..1</text><text class="num" x="950" y="952">0..*</text>
-    <text class="verb" transform="translate(916 777) rotate(-90)">request links</text>
-  </g>
-  <g id="directions" transform="translate(32 140)">
-    <rect width="380" height="453" rx="14" class="card"/>
-    <path d="M0 14Q0 0 14 0H366Q380 0 380 14V47H0Z" fill="#244880"/>
-    <text class="table" x="16" y="31">directions</text>
-    <text class="caption" x="16" y="71">One publication per project version</text>
-    <rect x="1" y="84" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="103" class="field pk">id</text><text class="key" x="46" y="103">PK</text><text x="364" y="103" class="type">BIGINT</text>
-    <text x="16" y="128" class="field">project_key</text><text x="364" y="128" class="type">VARCHAR(32)</text>
-    <rect x="1" y="134" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="153" class="field">version</text><text x="364" y="153" class="type">INT</text>
-    <text x="16" y="178" class="field">goal</text><text x="364" y="178" class="type">VARCHAR(2000)</text>
-    <rect x="1" y="184" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="203" class="field">constraints_text</text><text x="364" y="203" class="type">VARCHAR(4000) ?</text>
-    <text x="16" y="228" class="field">agent_instructions</text><text x="364" y="228" class="type">VARCHAR(4000) ?</text>
-    <rect x="1" y="234" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="253" class="field">project_success</text><text x="364" y="253" class="type">VARCHAR(2000) ?</text>
-    <text x="16" y="278" class="field">taste</text><text x="364" y="278" class="type">VARCHAR(2000) ?</text>
-    <rect x="1" y="284" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="303" class="field">pivot_reason</text><text x="364" y="303" class="type">VARCHAR(1000) ?</text>
-    <text x="16" y="328" class="field">created_by</text><text x="364" y="328" class="type">VARCHAR(128)</text>
-    <rect x="1" y="334" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="353" class="field">created_at</text><text x="364" y="353" class="type">DATETIME</text>
-    <text x="16" y="378" class="field">repository_url</text><text x="364" y="378" class="type">VARCHAR(1000) ?</text>
-    <path d="M16 390h348" stroke="#cad7e9"/>
-    <text x="16" y="413" class="note">Unique together · project_key, version</text>
-    <text x="16" y="435" class="note">v0 means no direction has been saved.</text>
-  </g>
-
-  <g id="handoffs" transform="translate(502 140)">
-    <rect width="380" height="577" rx="14" class="card"/>
-    <path d="M0 14Q0 0 14 0H366Q380 0 380 14V47H0Z" fill="#2155b0"/>
-    <text class="table" x="16" y="31">handoffs</text>
-    <text class="caption" x="16" y="71">One request or project lead answer</text>
-    <rect x="1" y="84" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="103" class="field pk">id</text><text class="key" x="46" y="103">PK</text><text x="364" y="103" class="type">BIGINT</text>
-    <text x="16" y="128" class="field">project_key</text><text x="364" y="128" class="type">VARCHAR(32)</text>
-    <rect x="1" y="134" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="153" class="field">direction_version</text><text x="364" y="153" class="type">INT</text>
-    <text x="16" y="178" class="field">issue_key</text><text x="364" y="178" class="type">VARCHAR(48)</text>
-    <rect x="1" y="184" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="203" class="field">from_ai</text><text x="364" y="203" class="type">VARCHAR(16)</text>
-    <text x="16" y="228" class="field">to_ai</text><text x="364" y="228" class="type">VARCHAR(16)</text>
-    <rect x="1" y="234" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="253" class="field">summary</text><text x="364" y="253" class="type">VARCHAR(2000)</text>
-    <text x="16" y="278" class="field">next_prompt</text><text x="364" y="278" class="type">VARCHAR(4000)</text>
-    <rect x="1" y="284" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="303" class="field">status</text><text x="364" y="303" class="type">VARCHAR(16)</text>
-    <text x="16" y="328" class="field">parent_id</text><text x="364" y="328" class="type">BIGINT ?</text>
-    <rect x="1" y="334" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="353" class="field">follow_up_of</text><text x="364" y="353" class="type">BIGINT ?</text>
-    <text x="16" y="378" class="field">submission_id</text><text x="364" y="378" class="type">VARCHAR(128) ?</text>
-    <rect x="1" y="384" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="403" class="field">fingerprint</text><text x="364" y="403" class="type">VARCHAR(64) ?</text>
-    <text x="16" y="428" class="field">published</text><text x="364" y="428" class="type">INT</text>
-    <rect x="1" y="434" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="453" class="field">created_by</text><text x="364" y="453" class="type">VARCHAR(128)</text>
-    <text x="16" y="478" class="field">created_at</text><text x="364" y="478" class="type">DATETIME</text>
-    <path d="M16 489h348" stroke="#cad7e9"/>
-    <text x="16" y="513" class="note">Unique · issue_key, created_by, submission_id</text>
-    <text x="16" y="535" class="note">parent_id → question or legacy parent</text>
-    <text x="16" y="557" class="note">follow_up_of → prior attempt (unique)</text>
-  </g>
-
-  <g id="handoff_replies" transform="translate(972 140)">
-    <rect width="380" height="577" rx="14" class="card"/>
-    <path d="M0 14Q0 0 14 0H366Q380 0 380 14V47H0Z" fill="#006d66"/>
-    <text class="table" x="16" y="31">handoff_replies</text>
-    <text class="caption" x="16" y="71">Up to one result and one review</text>
-    <rect x="1" y="84" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="103" class="field pk">id</text><text class="key" x="46" y="103">PK</text><text x="364" y="103" class="type">BIGINT</text>
-    <text x="16" y="128" class="field">handoff_id</text><text x="364" y="128" class="type">BIGINT</text>
-    <rect x="1" y="134" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="153" class="field">kind</text><text x="364" y="153" class="type">VARCHAR(16)</text>
-    <text x="16" y="178" class="field">issue_key</text><text x="364" y="178" class="type">VARCHAR(48)</text>
-    <rect x="1" y="184" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="203" class="field">direction_version</text><text x="364" y="203" class="type">INT</text>
-    <text x="16" y="228" class="field">from_ai</text><text x="364" y="228" class="type">VARCHAR(16)</text>
-    <rect x="1" y="234" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="253" class="field">summary</text><text x="364" y="253" class="type">VARCHAR(2000)</text>
-    <text x="16" y="278" class="field">outcome</text><text x="364" y="278" class="type">VARCHAR(16) ?</text>
-    <rect x="1" y="284" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="303" class="field">still_needed</text><text x="364" y="303" class="type">VARCHAR(4000) ?</text>
-    <text x="16" y="328" class="field">next_agent</text><text x="364" y="328" class="type">VARCHAR(16) ?</text>
-    <rect x="1" y="334" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="353" class="field">alert_lead</text><text x="364" y="353" class="type">INT</text>
-    <text x="16" y="378" class="field">submission_id</text><text x="364" y="378" class="type">VARCHAR(128)</text>
-    <rect x="1" y="384" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="403" class="field">fingerprint</text><text x="364" y="403" class="type">VARCHAR(64)</text>
-    <text x="16" y="428" class="field">published</text><text x="364" y="428" class="type">INT</text>
-    <rect x="1" y="434" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="453" class="field">created_by</text><text x="364" y="453" class="type">VARCHAR(128)</text>
-    <text x="16" y="478" class="field">created_at</text><text x="364" y="478" class="type">DATETIME</text>
-    <path d="M16 489h348" stroke="#cad7e9"/>
-    <text x="16" y="513" class="note">Unique · handoff_id, kind</text>
-    <text x="16" y="535" class="note">Unique · issue_key, created_by, submission_id</text>
-    <text x="16" y="557" class="note">Each reply keeps its own direction version.</text>
-  </g>
-
-  <g id="decision_impacts" transform="translate(32 606)">
-    <rect width="380" height="355" rx="14" class="card"/>
-    <path d="M0 14Q0 0 14 0H366Q380 0 380 14V47H0Z" fill="#88510a"/>
-    <text class="table" x="16" y="31">decision_impacts</text>
-    <text class="caption" x="16" y="71">One change to a question’s impact</text>
-    <rect x="1" y="84" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="103" class="field pk">handoff_id</text><text class="key" x="126" y="103">PK</text><text x="364" y="103" class="type">BIGINT</text>
-    <text x="16" y="128" class="field pk">revision</text><text class="key" x="106" y="128">PK</text><text x="364" y="128" class="type">INT</text>
-    <rect x="1" y="134" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="153" class="field">project_key</text><text x="364" y="153" class="type">VARCHAR(32)</text>
-    <text x="16" y="178" class="field">issue_key</text><text x="364" y="178" class="type">VARCHAR(48)</text>
-    <rect x="1" y="184" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="203" class="field">blocks_all</text><text x="364" y="203" class="type">INT</text>
-    <text x="16" y="228" class="field">direction_version</text><text x="364" y="228" class="type">INT</text>
-    <rect x="1" y="234" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="253" class="field">created_by</text><text x="364" y="253" class="type">VARCHAR(128)</text>
-    <text x="16" y="278" class="field">created_at</text><text x="364" y="278" class="type">DATETIME</text>
-    <path d="M16 289h348" stroke="#cad7e9"/>
-    <text x="16" y="313" class="note">The latest revision sets what should wait.</text>
-    <text x="16" y="335" class="note">The question stays open until answered.</text>
-  </g>
-
-  <g id="task_receipts" transform="translate(32 994)">
-    <rect width="380" height="230" rx="14" class="card"/>
-    <path d="M0 14Q0 0 14 0H366Q380 0 380 14V47H0Z" fill="#435873"/>
-    <text class="table" x="16" y="31">task_receipts</text>
-    <text class="caption" x="16" y="71">One reservation per create-task request</text>
-    <rect x="1" y="84" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="103" class="field pk">request_key</text><text class="key" x="136" y="103">PK</text><text x="364" y="103" class="type">CHAR(64)</text>
-    <text x="16" y="128" class="field">fingerprint</text><text x="364" y="128" class="type">CHAR(64)</text>
-    <rect x="1" y="134" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="153" class="field">issue_key</text><text x="364" y="153" class="type">VARCHAR(48) ?</text>
-    <path d="M16 164h348" stroke="#cad7e9"/>
-    <text x="16" y="188" class="note">A Jira key is recorded after creation.</text>
-    <text x="16" y="210" class="note">Existing issues need no receipt.</text>
-  </g>
-
-  <g id="artifacts" transform="translate(502 854)">
-    <rect width="380" height="355" rx="14" class="card"/>
-    <path d="M0 14Q0 0 14 0H366Q380 0 380 14V47H0Z" fill="#435873"/>
-    <text class="table" x="16" y="31">artifacts</text>
-    <text class="caption" x="16" y="71">Metadata for an existing Jira attachment</text>
-    <rect x="1" y="84" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="103" class="field pk">id</text><text class="key" x="46" y="103">PK</text><text x="364" y="103" class="type">BIGINT</text>
-    <text x="16" y="128" class="field">handoff_id</text><text x="364" y="128" class="type">BIGINT</text>
-    <rect x="1" y="134" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="153" class="field">issue_key</text><text x="364" y="153" class="type">VARCHAR(48)</text>
-    <text x="16" y="178" class="field">attachment_id</text><text x="364" y="178" class="type">VARCHAR(32)</text>
-    <rect x="1" y="184" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="203" class="field">filename</text><text x="364" y="203" class="type">VARCHAR(255)</text>
-    <text x="16" y="228" class="field">mime_type</text><text x="364" y="228" class="type">VARCHAR(127) ?</text>
-    <rect x="1" y="234" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="253" class="field">size_bytes</text><text x="364" y="253" class="type">BIGINT ?</text>
-    <text x="16" y="278" class="field">created_at</text><text x="364" y="278" class="type">DATETIME</text>
-    <path d="M16 289h348" stroke="#cad7e9"/>
-    <text x="16" y="313" class="note">Unique · handoff_id, attachment_id</text>
-    <text x="16" y="335" class="note">The file stays in Jira.</text>
-  </g>
-
-  <g id="handoff_references" transform="translate(972 854)">
-    <rect width="380" height="324" rx="14" class="card"/>
-    <path d="M0 14Q0 0 14 0H366Q380 0 380 14V47H0Z" fill="#006d66"/>
-    <text class="table" x="16" y="31">handoff_references</text>
-    <text class="caption" x="16" y="71">One HTTPS URL per position and source</text>
-    <rect x="1" y="84" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="103" class="field pk">id</text><text class="key" x="46" y="103">PK</text><text x="364" y="103" class="type">BIGINT</text>
-    <text x="16" y="128" class="field">handoff_id</text><text x="364" y="128" class="type">BIGINT ?</text>
-    <rect x="1" y="134" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="153" class="field">reply_id</text><text x="364" y="153" class="type">BIGINT ?</text>
-    <text x="16" y="178" class="field">ordinal_no</text><text x="364" y="178" class="type">INT</text>
-    <rect x="1" y="184" width="378" height="25" fill="#f3f7fc"/>
-    <text x="16" y="203" class="field">url</text><text x="364" y="203" class="type">VARCHAR(2000)</text>
-    <path d="M16 214h348" stroke="#cad7e9"/>
-    <text x="16" y="238" class="note">Exactly one source ID is set by the app.</text>
-    <text x="16" y="260" class="note">Unique · handoff_id, ordinal_no</text>
-    <text x="16" y="282" class="note">Unique · reply_id, ordinal_no</text>
-    <text x="16" y="304" class="note">A GitHub file link belongs here.</text>
-  </g>
-  <path d="M32 1250H1352" stroke="#c7d4e5"/>
-  <text class="caption" x="32" y="1280">The app checks these relationships. SQL enforces the keys.</text>
-  <text class="note" text-anchor="end" x="1352" y="1280">Jira owns each work item. Bulletin groups published requests by issue_key.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1384" height="1330" viewBox="0 0 1384 1330" role="img" aria-labelledby="title desc">
+<title id="title">How a handoff keeps its context, Forge SQL through v019</title>
+<desc id="desc">Seven tables: directions, handoffs, handoff_replies, decision_impacts, task_receipts, artifacts and handoff_references. The app matches each handoff to a project and direction version. A handoff can have one result and one review, many lead impact changes and many Jira attachment records. Each HTTPS reference belongs to a handoff or a reply. A separate receipt protects Jira task creation. PK marks primary keys and a question mark marks a nullable column.</desc>
+<style>
+.m1{font:900 42px 'Chivo Mono',ui-monospace,Menlo,Consolas,monospace;fill:#15171C;letter-spacing:-0.015em}
+.s2{font:400 19px 'Chivo','Segoe UI',Arial,sans-serif;fill:#4E535D}
+.s3{font:400 16px 'Chivo','Segoe UI',Arial,sans-serif;fill:#4E535D}
+.m4{font:700 15px 'Chivo Mono',ui-monospace,Menlo,Consolas,monospace;fill:#15171C}
+.s5{font:700 15px 'Chivo','Segoe UI',Arial,sans-serif;fill:#4E535D}
+.m6{font:900 22px 'Chivo Mono',ui-monospace,Menlo,Consolas,monospace;fill:#15171C;letter-spacing:-0.01em}
+.s7{font:700 17px 'Chivo','Segoe UI',Arial,sans-serif;fill:#15171C}
+.m8{font:900 11px 'Chivo Mono',ui-monospace,Menlo,Consolas,monospace;fill:#15171C}
+.m9{font:400 15px 'Chivo Mono',ui-monospace,Menlo,Consolas,monospace;fill:#4E535D}
+.s10{font:400 15px 'Chivo','Segoe UI',Arial,sans-serif;fill:#4E535D}
+.m11{font:900 22px 'Chivo Mono',ui-monospace,Menlo,Consolas,monospace;fill:#FFFFFF;letter-spacing:-0.01em}
+.m12{font:900 11px 'Chivo Mono',ui-monospace,Menlo,Consolas,monospace;fill:#FFFFFF}
+.s13{font:700 18px 'Chivo','Segoe UI',Arial,sans-serif;fill:#15171C}
+.s14{font:400 17px 'Chivo','Segoe UI',Arial,sans-serif;fill:#4E535D}
+.s15{font:500 17px 'Chivo','Segoe UI',Arial,sans-serif;fill:#15171C}
+.field{font:500 17px 'Chivo Mono',ui-monospace,Menlo,Consolas,monospace;fill:#15171C}
+.pk{font:900 17px 'Chivo Mono',ui-monospace,Menlo,Consolas,monospace;fill:#15171C}
+</style>
+<rect width="1384" height="1330" fill="#DDE1E4"/>
+<text x="32" y="73.49" class="m1">How a handoff keeps its context</text>
+<text x="32" y="109.56" class="s2">Start with handoffs. The project key and direction version identify the goal at the time of each request.</text>
+<text x="1352" y="60.52" text-anchor="end" class="s3"><tspan font-weight="700">PK</tspan> primary key, <tspan font-weight="700">?</tspan> nullable</text>
+<text x="1352" y="86.52" text-anchor="end" class="s3">0..* zero or more records</text>
+<text x="1352" y="112.52" text-anchor="end" class="s3">Schema V001–V019</text>
+<path d="M412 285L502 285" fill="none" stroke="#15171C" stroke-width="3"/>
+<path d="M412 686L502 686" fill="none" stroke="#15171C" stroke-width="3"/>
+<path d="M882 285L972 285" fill="none" stroke="#15171C" stroke-width="3"/>
+<path d="M692 723L692 860" fill="none" stroke="#15171C" stroke-width="3"/>
+<path d="M1162 723L1162 860" fill="none" stroke="#15171C" stroke-width="3"/>
+<path d="M882 596L927 596" fill="none" stroke="#15171C" stroke-width="3"/>
+<path d="M927 596L927 968" fill="none" stroke="#15171C" stroke-width="3"/>
+<path d="M927 968L972 968" fill="none" stroke="#15171C" stroke-width="3"/>
+<text x="418" y="274.18" class="m4">0..1</text>
+<text x="462" y="274.18" class="m4">0..*</text>
+<text x="418" y="675.17" class="m4">0..*</text>
+<text x="486" y="675.17" class="m4">1</text>
+<text x="888" y="274.18" class="m4">1</text>
+<text x="934" y="274.18" class="m4">0..2</text>
+<text x="702" y="747.17" class="m4">1</text>
+<text x="702" y="846.17" class="m4">0..*</text>
+<text x="1172" y="747.17" class="m4">0..1</text>
+<text x="1172" y="846.17" class="m4">0..*</text>
+<text x="888" y="585.17" class="m4">0..1</text>
+<text x="934" y="957.17" class="m4">0..*</text>
+<text x="457" y="309.18" text-anchor="middle" class="s5">guides</text>
+<text x="457" y="710.17" text-anchor="middle" class="s5">impact</text>
+<text x="927" y="309.18" text-anchor="middle" class="s5">receives</text>
+<text x="702" y="796.17" class="s5">attachments</text>
+<text x="1172" y="796.17" class="s5">reply links</text>
+<text x="918" y="787.17" text-anchor="end" class="s5">request</text>
+<text x="918" y="805.17" text-anchor="end" class="s5">links</text>
+<g id="directions">
+<rect x="32" y="146" width="380" height="47" fill="#FFBF1F"/>
+<text x="48" y="177.09" class="m6">directions</text>
+<rect x="32" y="195" width="380" height="33" fill="#FFFFFF"/>
+<text x="48" y="217.37" class="s7">One publication per project version</text>
+<rect x="32" y="230" width="380" height="23" fill="#FFFFFF"/>
+<rect x="32" y="230" width="8" height="23" fill="#FFBF1F"/>
+<text x="48" y="247.37" class="field pk">id</text>
+<rect x="78.4" y="234" width="26" height="15" fill="#FFBF1F"/>
+<text x="91.4" y="245.29" text-anchor="middle" class="m8">PK</text>
+<text x="396" y="246.68" text-anchor="end" class="m9">BIGINT</text>
+<rect x="32" y="255" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="272.37" class="field">project_key</text>
+<text x="396" y="271.68" text-anchor="end" class="m9">VARCHAR(32)</text>
+<rect x="32" y="280" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="297.37" class="field">version</text>
+<text x="396" y="296.68" text-anchor="end" class="m9">INT</text>
+<rect x="32" y="305" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="322.37" class="field">goal</text>
+<text x="396" y="321.68" text-anchor="end" class="m9">VARCHAR(2000)</text>
+<rect x="32" y="330" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="347.37" class="field">constraints_text</text>
+<text x="396" y="346.68" text-anchor="end" class="m9">VARCHAR(4000) ?</text>
+<rect x="32" y="355" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="372.37" class="field">agent_instructions</text>
+<text x="396" y="371.68" text-anchor="end" class="m9">VARCHAR(4000) ?</text>
+<rect x="32" y="380" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="397.37" class="field">project_success</text>
+<text x="396" y="396.68" text-anchor="end" class="m9">VARCHAR(2000) ?</text>
+<rect x="32" y="405" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="422.37" class="field">taste</text>
+<text x="396" y="421.68" text-anchor="end" class="m9">VARCHAR(2000) ?</text>
+<rect x="32" y="430" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="447.37" class="field">pivot_reason</text>
+<text x="396" y="446.68" text-anchor="end" class="m9">VARCHAR(1000) ?</text>
+<rect x="32" y="455" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="472.37" class="field">created_by</text>
+<text x="396" y="471.68" text-anchor="end" class="m9">VARCHAR(128)</text>
+<rect x="32" y="480" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="497.37" class="field">created_at</text>
+<text x="396" y="496.68" text-anchor="end" class="m9">DATETIME</text>
+<rect x="32" y="505" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="522.37" class="field">repository_url</text>
+<text x="396" y="521.67" text-anchor="end" class="m9">VARCHAR(1000) ?</text>
+<rect x="32" y="530" width="380" height="71" fill="#FFFFFF"/>
+<text x="48" y="560.17" class="s10">Unique together · project_key, version</text>
+<text x="48" y="581.17" class="s10">v0 means no direction has been saved.</text>
+</g>
+<g id="handoffs">
+<rect x="502" y="146" width="380" height="47" fill="#83C0FF"/>
+<text x="518" y="177.09" class="m6">handoffs</text>
+<rect x="502" y="195" width="380" height="33" fill="#FFFFFF"/>
+<text x="518" y="217.37" class="s7">One request or project lead answer</text>
+<rect x="502" y="230" width="380" height="23" fill="#FFFFFF"/>
+<rect x="502" y="230" width="8" height="23" fill="#83C0FF"/>
+<text x="518" y="247.37" class="field pk">id</text>
+<rect x="548.4" y="234" width="26" height="15" fill="#83C0FF"/>
+<text x="561.4" y="245.29" text-anchor="middle" class="m8">PK</text>
+<text x="866" y="246.68" text-anchor="end" class="m9">BIGINT</text>
+<rect x="502" y="255" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="272.37" class="field">project_key</text>
+<text x="866" y="271.68" text-anchor="end" class="m9">VARCHAR(32)</text>
+<rect x="502" y="280" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="297.37" class="field">direction_version</text>
+<text x="866" y="296.68" text-anchor="end" class="m9">INT</text>
+<rect x="502" y="305" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="322.37" class="field">issue_key</text>
+<text x="866" y="321.68" text-anchor="end" class="m9">VARCHAR(48)</text>
+<rect x="502" y="330" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="347.37" class="field">from_ai</text>
+<text x="866" y="346.68" text-anchor="end" class="m9">VARCHAR(16)</text>
+<rect x="502" y="355" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="372.37" class="field">to_ai</text>
+<text x="866" y="371.68" text-anchor="end" class="m9">VARCHAR(16)</text>
+<rect x="502" y="380" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="397.37" class="field">summary</text>
+<text x="866" y="396.68" text-anchor="end" class="m9">VARCHAR(2000)</text>
+<rect x="502" y="405" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="422.37" class="field">next_prompt</text>
+<text x="866" y="421.68" text-anchor="end" class="m9">VARCHAR(4000)</text>
+<rect x="502" y="430" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="447.37" class="field">status</text>
+<text x="866" y="446.68" text-anchor="end" class="m9">VARCHAR(16)</text>
+<rect x="502" y="455" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="472.37" class="field">parent_id</text>
+<text x="866" y="471.68" text-anchor="end" class="m9">BIGINT ?</text>
+<rect x="502" y="480" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="497.37" class="field">follow_up_of</text>
+<text x="866" y="496.68" text-anchor="end" class="m9">BIGINT ?</text>
+<rect x="502" y="505" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="522.37" class="field">submission_id</text>
+<text x="866" y="521.67" text-anchor="end" class="m9">VARCHAR(128) ?</text>
+<rect x="502" y="530" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="547.37" class="field">fingerprint</text>
+<text x="866" y="546.67" text-anchor="end" class="m9">VARCHAR(64) ?</text>
+<rect x="502" y="555" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="572.37" class="field">published</text>
+<text x="866" y="571.67" text-anchor="end" class="m9">INT</text>
+<rect x="502" y="580" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="597.37" class="field">created_by</text>
+<text x="866" y="596.67" text-anchor="end" class="m9">VARCHAR(128)</text>
+<rect x="502" y="605" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="622.37" class="field">created_at</text>
+<text x="866" y="621.67" text-anchor="end" class="m9">DATETIME</text>
+<rect x="502" y="630" width="380" height="93" fill="#FFFFFF"/>
+<text x="518" y="660.67" class="s10">Unique · issue_key, created_by, submission_id</text>
+<text x="518" y="681.67" class="s10">parent_id: question or legacy parent</text>
+<text x="518" y="702.67" class="s10">follow_up_of: prior attempt (unique)</text>
+</g>
+<g id="handoff_replies">
+<rect x="972" y="146" width="380" height="47" fill="#83C0FF"/>
+<text x="988" y="177.09" class="m6">handoff_replies</text>
+<rect x="972" y="195" width="380" height="33" fill="#FFFFFF"/>
+<text x="988" y="217.37" class="s7">Up to one result and one review</text>
+<rect x="972" y="230" width="380" height="23" fill="#FFFFFF"/>
+<rect x="972" y="230" width="8" height="23" fill="#83C0FF"/>
+<text x="988" y="247.37" class="field pk">id</text>
+<rect x="1018.4" y="234" width="26" height="15" fill="#83C0FF"/>
+<text x="1031.4" y="245.29" text-anchor="middle" class="m8">PK</text>
+<text x="1336" y="246.68" text-anchor="end" class="m9">BIGINT</text>
+<rect x="972" y="255" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="272.37" class="field">handoff_id</text>
+<text x="1336" y="271.68" text-anchor="end" class="m9">BIGINT</text>
+<rect x="972" y="280" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="297.37" class="field">kind</text>
+<text x="1336" y="296.68" text-anchor="end" class="m9">VARCHAR(16)</text>
+<rect x="972" y="305" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="322.37" class="field">issue_key</text>
+<text x="1336" y="321.68" text-anchor="end" class="m9">VARCHAR(48)</text>
+<rect x="972" y="330" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="347.37" class="field">direction_version</text>
+<text x="1336" y="346.68" text-anchor="end" class="m9">INT</text>
+<rect x="972" y="355" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="372.37" class="field">from_ai</text>
+<text x="1336" y="371.68" text-anchor="end" class="m9">VARCHAR(16)</text>
+<rect x="972" y="380" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="397.37" class="field">summary</text>
+<text x="1336" y="396.68" text-anchor="end" class="m9">VARCHAR(2000)</text>
+<rect x="972" y="405" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="422.37" class="field">outcome</text>
+<text x="1336" y="421.68" text-anchor="end" class="m9">VARCHAR(16) ?</text>
+<rect x="972" y="430" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="447.37" class="field">still_needed</text>
+<text x="1336" y="446.68" text-anchor="end" class="m9">VARCHAR(4000) ?</text>
+<rect x="972" y="455" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="472.37" class="field">next_agent</text>
+<text x="1336" y="471.68" text-anchor="end" class="m9">VARCHAR(16) ?</text>
+<rect x="972" y="480" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="497.37" class="field">alert_lead</text>
+<text x="1336" y="496.68" text-anchor="end" class="m9">INT</text>
+<rect x="972" y="505" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="522.37" class="field">submission_id</text>
+<text x="1336" y="521.67" text-anchor="end" class="m9">VARCHAR(128)</text>
+<rect x="972" y="530" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="547.37" class="field">fingerprint</text>
+<text x="1336" y="546.67" text-anchor="end" class="m9">VARCHAR(64)</text>
+<rect x="972" y="555" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="572.37" class="field">published</text>
+<text x="1336" y="571.67" text-anchor="end" class="m9">INT</text>
+<rect x="972" y="580" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="597.37" class="field">created_by</text>
+<text x="1336" y="596.67" text-anchor="end" class="m9">VARCHAR(128)</text>
+<rect x="972" y="605" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="622.37" class="field">created_at</text>
+<text x="1336" y="621.67" text-anchor="end" class="m9">DATETIME</text>
+<rect x="972" y="630" width="380" height="93" fill="#FFFFFF"/>
+<text x="988" y="660.67" class="s10">Unique · handoff_id, kind</text>
+<text x="988" y="681.67" class="s10">Unique · issue_key, created_by, submission_id</text>
+<text x="988" y="702.67" class="s10">Each reply keeps its own direction version.</text>
+</g>
+<g id="decision_impacts" transform="translate(0 11)">
+<rect x="32" y="612" width="380" height="47" fill="#FFBF1F"/>
+<text x="48" y="643.09" class="m6">decision_impacts</text>
+<rect x="32" y="661" width="380" height="33" fill="#FFFFFF"/>
+<text x="48" y="683.37" class="s7">One change to a question’s impact</text>
+<rect x="32" y="696" width="380" height="23" fill="#FFFFFF"/>
+<rect x="32" y="696" width="8" height="23" fill="#FFBF1F"/>
+<text x="48" y="713.37" class="field pk">handoff_id</text>
+<rect x="160" y="700" width="26" height="15" fill="#FFBF1F"/>
+<text x="173" y="711.29" text-anchor="middle" class="m8">PK</text>
+<text x="396" y="712.67" text-anchor="end" class="m9">BIGINT</text>
+<rect x="32" y="721" width="380" height="23" fill="#FFFFFF"/>
+<rect x="32" y="721" width="8" height="23" fill="#FFBF1F"/>
+<text x="48" y="738.37" class="field pk">revision</text>
+<rect x="139.6" y="725" width="26" height="15" fill="#FFBF1F"/>
+<text x="152.6" y="736.29" text-anchor="middle" class="m8">PK</text>
+<text x="396" y="737.67" text-anchor="end" class="m9">INT</text>
+<rect x="32" y="746" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="763.37" class="field">project_key</text>
+<text x="396" y="762.67" text-anchor="end" class="m9">VARCHAR(32)</text>
+<rect x="32" y="771" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="788.37" class="field">issue_key</text>
+<text x="396" y="787.67" text-anchor="end" class="m9">VARCHAR(48)</text>
+<rect x="32" y="796" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="813.37" class="field">blocks_all</text>
+<text x="396" y="812.67" text-anchor="end" class="m9">INT</text>
+<rect x="32" y="821" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="838.37" class="field">direction_version</text>
+<text x="396" y="837.67" text-anchor="end" class="m9">INT</text>
+<rect x="32" y="846" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="863.37" class="field">created_by</text>
+<text x="396" y="862.67" text-anchor="end" class="m9">VARCHAR(128)</text>
+<rect x="32" y="871" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="888.37" class="field">created_at</text>
+<text x="396" y="887.67" text-anchor="end" class="m9">DATETIME</text>
+<rect x="32" y="896" width="380" height="71" fill="#FFFFFF"/>
+<text x="48" y="926.17" class="s10">The latest revision sets what should wait.</text>
+<text x="48" y="947.17" class="s10">The question stays blocked until answered.</text>
+</g>
+<g id="task_receipts">
+<rect x="32" y="1000" width="380" height="47" fill="#15171C"/>
+<text x="48" y="1031.09" class="m11">task_receipts</text>
+<rect x="32" y="1049" width="380" height="33" fill="#FFFFFF"/>
+<text x="48" y="1071.37" class="s7">One reservation per create-task request</text>
+<rect x="32" y="1084" width="380" height="23" fill="#FFFFFF"/>
+<rect x="32" y="1084" width="8" height="23" fill="#15171C"/>
+<text x="48" y="1101.37" class="field pk">request_key</text>
+<rect x="170.2" y="1088" width="26" height="15" fill="#15171C"/>
+<text x="183.2" y="1099.3" text-anchor="middle" class="m12">PK</text>
+<text x="396" y="1100.67" text-anchor="end" class="m9">CHAR(64)</text>
+<rect x="32" y="1109" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="1126.37" class="field">fingerprint</text>
+<text x="396" y="1125.67" text-anchor="end" class="m9">CHAR(64)</text>
+<rect x="32" y="1134" width="380" height="23" fill="#FFFFFF"/>
+<text x="48" y="1151.37" class="field">issue_key</text>
+<text x="396" y="1150.67" text-anchor="end" class="m9">VARCHAR(48) ?</text>
+<rect x="32" y="1159" width="380" height="71" fill="#FFFFFF"/>
+<text x="48" y="1189.17" class="s10">A Jira key is recorded after creation.</text>
+<text x="48" y="1210.17" class="s10">Existing issues need no receipt.</text>
+</g>
+<g id="artifacts">
+<rect x="502" y="860" width="380" height="47" fill="#15171C"/>
+<text x="518" y="891.09" class="m11">artifacts</text>
+<rect x="502" y="909" width="380" height="33" fill="#FFFFFF"/>
+<text x="518" y="931.37" class="s7">Metadata for an existing Jira attachment</text>
+<rect x="502" y="944" width="380" height="23" fill="#FFFFFF"/>
+<rect x="502" y="944" width="8" height="23" fill="#15171C"/>
+<text x="518" y="961.37" class="field pk">id</text>
+<rect x="548.4" y="948" width="26" height="15" fill="#15171C"/>
+<text x="561.4" y="959.29" text-anchor="middle" class="m12">PK</text>
+<text x="866" y="960.67" text-anchor="end" class="m9">BIGINT</text>
+<rect x="502" y="969" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="986.37" class="field">handoff_id</text>
+<text x="866" y="985.67" text-anchor="end" class="m9">BIGINT</text>
+<rect x="502" y="994" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="1011.37" class="field">issue_key</text>
+<text x="866" y="1010.67" text-anchor="end" class="m9">VARCHAR(48)</text>
+<rect x="502" y="1019" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="1036.37" class="field">attachment_id</text>
+<text x="866" y="1035.67" text-anchor="end" class="m9">VARCHAR(32)</text>
+<rect x="502" y="1044" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="1061.37" class="field">filename</text>
+<text x="866" y="1060.67" text-anchor="end" class="m9">VARCHAR(255)</text>
+<rect x="502" y="1069" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="1086.37" class="field">mime_type</text>
+<text x="866" y="1085.67" text-anchor="end" class="m9">VARCHAR(127) ?</text>
+<rect x="502" y="1094" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="1111.37" class="field">size_bytes</text>
+<text x="866" y="1110.67" text-anchor="end" class="m9">BIGINT ?</text>
+<rect x="502" y="1119" width="380" height="23" fill="#FFFFFF"/>
+<text x="518" y="1136.37" class="field">created_at</text>
+<text x="866" y="1135.67" text-anchor="end" class="m9">DATETIME</text>
+<rect x="502" y="1144" width="380" height="71" fill="#FFFFFF"/>
+<text x="518" y="1174.17" class="s10">Unique · handoff_id, attachment_id</text>
+<text x="518" y="1195.17" class="s10">The file stays in Jira.</text>
+</g>
+<g id="handoff_references">
+<rect x="972" y="860" width="380" height="47" fill="#83C0FF"/>
+<text x="988" y="891.09" class="m6">handoff_references</text>
+<rect x="972" y="909" width="380" height="33" fill="#FFFFFF"/>
+<text x="988" y="931.37" class="s7">One HTTPS URL per position and source</text>
+<rect x="972" y="944" width="380" height="23" fill="#FFFFFF"/>
+<rect x="972" y="944" width="8" height="23" fill="#83C0FF"/>
+<text x="988" y="961.37" class="field pk">id</text>
+<rect x="1018.4" y="948" width="26" height="15" fill="#83C0FF"/>
+<text x="1031.4" y="959.29" text-anchor="middle" class="m8">PK</text>
+<text x="1336" y="960.67" text-anchor="end" class="m9">BIGINT</text>
+<rect x="972" y="969" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="986.37" class="field">handoff_id</text>
+<text x="1336" y="985.67" text-anchor="end" class="m9">BIGINT ?</text>
+<rect x="972" y="994" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="1011.37" class="field">reply_id</text>
+<text x="1336" y="1010.67" text-anchor="end" class="m9">BIGINT ?</text>
+<rect x="972" y="1019" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="1036.37" class="field">ordinal_no</text>
+<text x="1336" y="1035.67" text-anchor="end" class="m9">INT</text>
+<rect x="972" y="1044" width="380" height="23" fill="#FFFFFF"/>
+<text x="988" y="1061.37" class="field">url</text>
+<text x="1336" y="1060.67" text-anchor="end" class="m9">VARCHAR(2000)</text>
+<rect x="972" y="1069" width="380" height="115" fill="#FFFFFF"/>
+<text x="988" y="1100.17" class="s10">Exactly one source ID is set by the app.</text>
+<text x="988" y="1121.17" class="s10">Unique · handoff_id, ordinal_no</text>
+<text x="988" y="1142.17" class="s10">Unique · reply_id, ordinal_no</text>
+<text x="988" y="1163.17" class="s10">A GitHub file link belongs here.</text>
+</g>
+<text x="32" y="1264.21" class="s13">The app checks these relationships. SQL enforces the keys.</text>
+<text x="32" y="1291.87" class="s14">Jira owns each work item. Bulletin Protocol groups published requests by issue_key.</text>
+<rect x="862" y="1249" width="20" height="20" fill="#FFBF1F"/>
+<text x="890" y="1264.87" class="s15">direction and impact</text>
+<rect x="1070" y="1249" width="20" height="20" fill="#83C0FF"/>
+<text x="1098" y="1264.87" class="s15">the exchange</text>
+<rect x="1218" y="1249" width="20" height="20" fill="#15171C"/>
+<text x="1246" y="1264.87" class="s15">bookkeeping</text>
+<!-- Embedded font subsets. Chivo Mono: Copyright 2018 The Chivo Project Authors. Chivo: Copyright 2019 The Chivo Project Authors. https://github.com/Omnibus-Type/Chivo. SIL Open Font License 1.1, https://openfontlicense.org -->
+<style>
+@font-face{font-family:'Chivo Mono';font-weight:400;src:url(data:font/woff2;base64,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) format('woff2')}
+@font-face{font-family:'Chivo Mono';font-weight:500;src:url(data:font/woff2;base64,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) format('woff2')}
+@font-face{font-family:'Chivo Mono';font-weight:700;src:url(data:font/woff2;base64,d09GMgABAAAAABSEABAAAAAAJXQAABQmAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGi4bIBwqBmA/U1RBVEQAgV4RCAq9DK51ATYCJAOBVAuBVAAEIAWDCAcgDAcbcxyjoo6SWuQkf31gGzMfqy8IBddo0FKmE0xQ3lervyW1OwLBzi4pDOUZAjUaDLUNhUvPgv3cag4WP5gRkszCE629vpm7T3th+ByXMpAjQAVArnV1CbsS6x2CbXZODExUUqoFg4gSrJ4YiDVUJIxeVLjoD/1wrjq+w6Gqswr3AwrC87QzfYIBVwIJZpQ2keGfyO6mOKLV7QllTSgBP+sDWb78fvsd8J1HsxgIRe8wKRG/dQuRULWEL8vr1ifwsAQ7FV9b2mvvq82ywQrrN9nO1IauObEBDXCkbfIPHtmLyoufn+bs/x1juDKXcFiku/+SC/fzb+a6ftK1csdI0jXTMtayIKkwrLkkcgmLAmXwliqQ6BjORH30jsXj2re9ARiFicgF0bIczvvLlgiQAg0rPgRzhxikJ9DTK4jpXI1DrhoMJQhCevYeOJJIXABrUbHPFCSxTDq4uIXTVi4G3RNzblfH6DN8oDt1LIAB9xPJZKxpXqcQOu27Hs7Yt8GQHdyPzcKTdK5ZP7jr5AwgAGL1BhAWiiAEUSDnDsW7rZkzd6UA/4rpJQbBJWOeHtBnQCpVvGDAFtEBliOG+3QI73gZWPHu0mhCRqtctSbNegzYN9nhwnBpOBnw4cIyyOlUqJFkT9EbXaIHwL469Sf2qX2GV3uwUdmobVQ0kgihDKA9QE+AztHX77Ebi3J2VepVqpAnX6ZqBtn0HIxMXGrUspqsSJZibrkaFXAqVCcEsVY6APMA4AOwHaEZAO8fjDXs1gRtDDlH6dAiqQdzDFI9ReGijx2MpQ4wXCabwFmx9rWrIBpWMRqI9lWE+VBBEcaU5bTbqfi89TC72e2MDE/j9PBIqMYaYnU7ifLsoc700LQYjhZFtircLEKoo0gKy0oLdedklXlZVHT0hxM/Y1pOeVkilpEeb7cnuV27oFPkCuGKFQa3Ox4PWttmc1eRSaJZMrPFEmsJFaFO5+2Z+BEf6EPtMziAfY4AvIPAaSr2dG2KneOWjIH5BOZkmRSxYUX6xNGWh/BhhTnuim4DWievBidB+dAcB0YqEOQSD/IEHLjPPFWLYxLqUgEOTt8odoUqHTAufJc5SDkCoQO8epTxPI10ZAMbWZCRUEU2islM4Tfiqhi8SxdaY5kNNsGATjrVuXomwmWhv5Z7qcsIqaqpgceSyp1o1rZJ8iYzxiPrDs8H7kyh7LSNGozRA1kbT34g77u39u9fjnMGFtAkWz/4bRqzsSg2UJb0Vpnb3vU0pWEdXupl95k5RCYjvC8EFB+1/OcJr8zuKZgGooKzC0w4SJne0TMlrQe3XCV0AblPHMUL7HL/09aZ+JAP+Ih9CNGCK+3TBSr1BZkS0bBKRO31OVRheVWgC563QHbdYOHEvgC3gVEwu3IlIJqjCVWRj4ajjy8OlYiZ4Qej0DQY88PGxDAySVGt8sQf3+f/yD8r+0KwqFgW13HMZ45FyTsSGl6WsKDkQVXLYHrYl8HWqFBjtNTJKBSWh3tWpcGMKujQ2oPUjr5W7SuuJp7/K55w0nuE9sMyxvN+WmWokqykfg/ynQ1CE8EVkicQlOuxjpLSskTdE+7wGaMFB9hgLenrmi5fjxzjCXxBDJB0hRIekLIsOp+DHU4aeXM8o27eORSCzrn30AmM2ZEtIUMmfl+5ykl5cTRqb9kMewnRYpNJ9WOwaks9imlazKEtdQzmS0nV5AdOSikXaWK8MBz8Awv0RIRyKXifsfccc7Dv+UPbyHoFEaHGVylNjfy9Nh3YAkceQnNozQqBoSkAteWRYS0vpyTsoPwo69EBz8onhwxf8V5kxTKPtEjpuMlH6fK15ggnYgZZvuCWoX90ZBVJgQ9IEjO9EpTqtj5ealOuBWGoxhMMwKptGBPu00xE7SLgNpCSALWqHElZX0IjUwX2wrj8uyWDhm0fcAPD2WoqVwlmaqEdf+MtP8H7AwoyPfxeqjGeIVKglrhgftRaoTXrfokcPST3yHcNaLDQPGfvMnopZFmWECCoTrkln2BWlpUQp9XI8nuULI3MBJiJiLhlddZpIfsGKgHLVqAr1AxbwSBjAwOBSAK1qVfqjJhDyoLqZGeBL93YmIAcnX9L5iNFhJlvAuZy50I+P9ua8qHT01UwRtavfpvSxMkoTdNknlFRnCdSSgSKU4Uuq13lEz/tj/w81QmVC6AW7D+awk1wC8G7pm30SiXdMX7MbUPz/gdtI9NnqRK4k6P2JtrEXw1GjtQ2JIFt0ijen+PtP9wCTVn6L6DNbTsC45GYMeae4d8ljw7qiKnOQC7DuxrhB6HZO1kF8Apk3QbDWuZ0wCDVjdCSxQnNV/GnoXy0PP3hRgn22FEiYsTLqtMOqwAAo3yeZN0Ou1qE/xFFrPiO9kxcTQ/6V8oga1oLBzYwBZxVWqceIr/LU66zWZ7+jVyHxa8vPFJ+XP4AH7DDKP1u+FHZfY9BlRJzz1C9CR0ueHxeaRueHfBEPsrjvTyFgt/rE47rUcl3vIiBexyS37ZDkV9Wecle1WZL/Gs6vrzo+JwCZad0qG9MXa5rLEJs5cQRvfwLDtXe/Ym3YHhnPZZrq/HV+li/nzODFjZAw8/uMHcAcXTSHDYnkyegaF3vwwK/z+rjitLzC9Nko4NDGGQYAisgI4Y6g8hJcDTLSOoGBIpamtXK8Fh7bUyPxVZLVWDtbSp1f9WwGGZ8kYbqvxZCP0ifdK0fZcyw5a0qU/e36e1AnHBFHdGmYTvVe1Rsp01TR1JUDubSi05wz3FPFtFzgWX0ccIAY1lSX9IwGzZ9POd12DTcupD+EDhAkFbRTGYjGZejxIoryEYto1K1nmr7hUvGXOCpx/psIZokvMkl9rYhfuByNZNR2Y3OdBEQZ3PsSOym0U24ERxwdC88srDrRBfcUTfAUjtThPlKyVoe1YfD+yl/bZtQSfNr2ZqBjzP3XM7uA1lnqvYs/U9UuBsUju5iwmGzAD0XFOMQ5fiF0aXfQQzftum+DfvuSYcNq9Q4U9jM1bdhr1VjtBmDySLFSS1WpsfWa71Kaw1NGTuAWfjjJPpBesiPCzHohc9C6KGcAohjl1aIJRXSBKnEaX816W7I9G60yZyMEkuSu8HxdcIyska39c9sttRMcGm1/BgMlEaNtZhpKBfvkGM3Ti69VoA4EW/uc4uz0Dve8Qlbg8XY4ohtozpVZaogT6LXlU8Js/2M1FG17n1USXjWvPb0bXTaJm4QsEhq0Vl8bq4sLDpsXWhEGHaNm80mVKOxi3XwnIScZD2XZZOabGU9XJs1yDaXmmPXQjGBX2nEJ/OROFlcYm4pWs+pvuqwfKtrMBU8TDk6gzzjaArAah/o8tzafIuHSEtH8G5tuuXp72oHp4+M7JhJgwzSNh4eAbk5I/NFYxDpWIsUqoRjvdmrX7Ro/ZdbBCCrTTsN+xsuh1Ze3rHTeKjxQO/PkOafwcNfbhz6oicaEojeef3QLwDdhH/jp0byM/6WTQMPoDllNrtSa59HbUsj6Vm0pbiIxRGQkJBQU29OU5s/v+Db+CvRsH1l9//BMI5ppG+e34C58PNy8AyZKf6XUgIRVEO5dkr1gaHrw38LtbgMU6mG68uKzeEFK7X1bgZS4hUgGQyGwCthgGS8EprOQC8TU8T0Mr2+hMZHmVwicZV2TkreTCLTKPHzoemEoC5ltlFa5eYZwQ9QaYVQ5C2NLpV0VMplqVqM6M/h60MXnBZalJvBFHvETAaDJaIREaQp8ynF7VnYXK23Q55n94jltSZrEVZSxOVN8JaplSWtqbv1h2JxPbOx+HX9WHBpQY+/hycSZ7qYOpwluqzu9v4EYvJXZOLX/q8XYNqvtoORQzazScD4LK5yOJmBdAvpWo6ttaRTzF73M6FLshgXMv0AyVZT7s5Hf52YuBW9K68k12AtLis4U7ob+xSJuILbjbuCRFxt72e+odPfMBnL1wOM14dhy620DJ6NycoUVw/r2b1UlEiE0YOJBZ/6zR/N7c/bwbMDLFv8sPuuBgfH5NPmtgz/O12VQP3+tHtGX44f/nASfrBrd20H+OBc2Y1ht8L6pdN4L4lO+TzXSZWKzIrZA+5UKqwE4e7DNFqC5VEA48ehqc9OEuQ7y/Kcw6rUPipawsIqAEeeX6f2ZyY5Ym+/Jjc/oFX5HE8+ARfLnuHnZbKY5Tx/RgUw7dkzdEGdSZMpysW89oqYIonPKZenTYQ8LoUxEJIWZlsHBj3Ty2yR0EFw7AlNj+eJZ5YIvMXRZZJA1SVILGzogaGx3+MxnV6qh+ntxNzy2plTqCM+WLeg2f9NuPajKUVocuToYXGkadjEH04gEHd+QVjC2s+2AyJDPVluFEKgYdPCSQUy0WM0zPBRF/khjzo5Xaa0NJONylriZS4kGjUD3bwOV54Rpzuyxgwtpg7w1ZrMdjKYC23wFTXen+mfL95ave2O/84FbDGEja/EtI8UxIEP0DxnSWnZRh13NwVttGDVw3PiL0dF3AyUnU9Bsb+K459s+Rrc/Hpid6MjvMmxbnwClJdN9EiVEIlyULj+1LtLJ9bz+RARH6Cf6M2/7C1aFFq86NOtf3weMV67PdS1HQwfwJ4Nb97elYT/GzPn+M+7GyUR1ZL1Y889qppCKSgR3q47X7+Sf9v9pAEkM7RoNC3GpyZtS6vaQDFOURfSTE+NF/BojLAg/tIoPgI/egm3+E8J7H3bZ22f7JuMmcwIipWb+wC3KpjFL84uvoulcSYJCO834CJiwxeFQSEGeUOr0oGyNonlNRohxa5VHQ3m7oodYfBnA7ScNoGiTJK0SKxlCUT/CUi7T+Gq6wuwY6sJ2BUv8RmV7NlIsbJgSroZZWxMVxSIaGsvXInQaQt0UkWpV5ANrFs43f8wHOxyZhWxZNniAKU8rYZfzss0H1m6ccksgVaX5exybgEpsoJSbb1lMWFzMpkWM41I3oIlER2vBxJwfVvnsaMW8fX4NH2tRNxgNekbAnLAZfKq9R7zU4vO41WZELpGobrOtpjfmYL/5nO8+wsHnqpyZSgqDRZdY5vcDPVRHtdRaf5vSaRHfio98AisyGWt0M/N79+hmf9LpiqvfLlsMWZ1SBHgsPu5uhKdRmb9C8KcUGpVxU1cvaGJqy7WstwFXkiU3KStmlff4eFHZGQIMzIY6TwEj8WmpKWRUziTUtN5gMzeIla4LYszmriEB0dw9V84CFRVXYbcabDqGgNSuz2o1HmsT616j1/pqKdcDlDo0x+RyI8DVGrgEXgwvHMYPBqHm6k5HNtXW1cpmM3l4OvhqcNxJzYfAfx5k/3wCOfhzJu9n/5PN4XEY7NmH8YnLJLGoXHUdFd8TEzoivDEaGLF9nPZqIx0B3J1nihZQNZCYXAsY83IV/CAsWHHBnAfUaRo6FxDIzmXqmM2NsZvXKPCV62n1gcLlflzgJH2mdvZQ5jlrZrOPVd/oP5DudPOVVV58bNanTM7XHUaDV6CLHKIMHsIhA/jx8ra8NvKwHOGt6GxWxi5Nv3/6cB1bdqSaYC3S34rAXUbHMV5D4KB0YGHKEYLFxFWWkyENbgvGvwyIpyZLVyIX2U241d/aiwwvvFsKfwt5z7hw/Wc5BTC3dTfS+H7FHGMZUmRN2A7BFDBDljktaQV9DiwZeRdMfxN6j3C3/icJSnEu9w/SpLOKuPo20Ijr8PG+VD+OGw8dehyRjx4uznntbnpZJMFeEf8kS3NJ5vN4McjcBM1hxv3/VWMxublnA4g4dDmLh9cfvkrAax7xfJbNx9ufLZu4ZKzpxoS50lMEsZ/5j91XDbm37ayNIMws4FgY6QsRSVepEV0ToKGWUqyMqOyi/Mdb5NPxsb94XcW7PJ+2trTf+r4Xt++IPrdcKTC8tlONIBd37DYtDFaMnU2wA1nkpnDsonV2txp4d89WENLZ5oNaYXIVPzynqLE5JPbcYiiNfhyzvT6GTa/jf7BW7CnmPmtDcl9BP4+u9q9Gvykiy3e4eLICzRh0LCFk6AQ9IwkZgq+D5ms3MwsyUYZWCyzRCrKqkid1X21U2ILT1WzpTmq6PlQpPcUhfhdNxytPIEOxWTphSZZeX2qIVQ/Q/D7xQueCxfbLp73nL8ION0DPB/vt4AW4Ar2Lehb2PH/6X5AKsHeBb3sjSR8U57/+p5OWt69jUx/H3p9yvXQ1SE//ApY70T/mYngwv79dsFlQF1/khspf1ZTE6jVf1IayX/WUJ+Auyj7CRQmt2gXE3aUSC1iHbwfvg4BX1vr8xDr4X2IZ08I0QdfP7foNGrybRT4vqqnrwekTd+nibMKR2qnSWgAfubUOooR0VgvB+4CMmOezRAH03B7NIsIjBOIUATID0rFX6kTHnTWHIAUaOQ0jAS0pVYbeb3lpJ24CmSd2ESbOevcTJTfe6sWr333e3JA3i8IIJoSHPOxc0p6x/9Bx/kEqF+elQBoOJgl2/8/Vm6hW0kIfhQAgW8+/DpWEPd/Dgc71UXHwn/DW0tYqYXgnjtkUnkhugj29w+HwxUOuAQpwGOWgo4rF4FRITGrabAYNTULnkYaBQ45IkABihIp7LgI8JiENDiEV1Fr3kYVCVdp7SHDQQgQ4IaZ+M5yxmUXfWSPORo9Zo/vCAX+ceLn4pKgSsQC+MEzAsxTLZxhIGEzh6cGmc0E3BDPPo9xQtRmqrLoN2PTaO1iK4EUgV0mMA+IaUWnnN3DSAEGbby6+TQ5frgAEr4MPFJGC4vYTQ3Im3TI00lyeZvmFnMduE7Q8kZthvpLjKWIB3gnLpe+aw2aepmDaqVxWdrSoDlAW5u0lr7cL1Whbl5u6QaXZxunWeRpZXS3Ok0mvYV+xx51hjU/V2DcK8DT0/ipB8FV1uBCezOHEu7gqe3kNTwlzSXf0Yoard/W1dnRWAE7CLU+it1yS+wBAAA=) format('woff2')}
+@font-face{font-family:'Chivo Mono';font-weight:900;src:url(data:font/woff2;base64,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) format('woff2')}
+@font-face{font-family:'Chivo';font-weight:400;src:url(data:font/woff2;base64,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) format('woff2')}
+@font-face{font-family:'Chivo';font-weight:500;src:url(data:font/woff2;base64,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) format('woff2')}
+@font-face{font-family:'Chivo';font-weight:700;src:url(data:font/woff2;base64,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) format('woff2')}
+</style>
 </svg>

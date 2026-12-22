@@ -1,0 +1,13 @@
+:root {
+  --bp-ink: #15171c;
+  --bp-goldenrod: #ffbf1f;
+  --bp-sky: #83c0ff;
+  --bp-cherry: #f87f99;
+  --bp-mint: #81eab5;
+  --bp-white: #ffffff;
+  --bp-board: #dde1e4;
+  --bp-pencil: #4e535d;
+  --bp-chalk: #a9afba;
+  --bp-font-mono: 'Chivo Mono', ui-monospace, Menlo, Consolas, monospace;
+  --bp-font-text: 'Chivo', 'Helvetica Neue', Arial, sans-serif;
+}
