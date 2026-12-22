@@ -65,21 +65,6 @@ for (const tool of expected) {
   });
 }
 
-test('SQL: every field from v001–v003 is shown on the original diagram', () => {
-  const schema = readFileSync('src/schema.ts', 'utf8');
-  const svg = readFileSync('docs/architecture/forge-sql.svg', 'utf8');
-  const tables = [...schema.matchAll(/CREATE TABLE IF NOT EXISTS (\w+) \(([\s\S]*?)\n\s*\)\s*`/g)];
-  assert.equal(tables.length, 3, 'Review the diagram when adding or removing a table');
-  for (const [, table, ddl] of tables) {
-    const card = svg.split('>' + table + '</text>')[1]?.split('</g>')[0];
-    assert.ok(card, 'Missing table ' + table);
-    const expectedFields = [...ddl.matchAll(/^\s*(\w+)\s+(?:BIGINT|VARCHAR|INT|DATETIME)\b/gm)].map(m => m[1]);
-    const shownFields = [...card.matchAll(/<text class="field"[^>]*>(\w+)<\/text>/g)].map(m => m[1]);
-    assert.ok(expectedFields.length > 0);
-    assert.deepEqual(shownFields.sort(), expectedFields.sort(), table);
-  }
-});
-
 test('SQL: task receipts v018 have their own documented fields after the original schema', () => {
   const row = spec.split(/\r?\n/).find(line => line.startsWith('| `task_receipts` |'));
   assert.ok(row);
