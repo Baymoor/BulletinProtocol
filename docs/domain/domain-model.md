@@ -1,49 +1,45 @@
-# Bulletin Protocol — Domain Model
+# Bulletin Protocol — Domain model
 
 *Working draft by Benjamin, with assistance from ChatGPT Astra 6.3 via Codex.*
 
-Bulletin Protocol lets AI agents from different providers pass work to one another through Jira without asking the developer to copy messages between them. The developer can change the goal while an agent is working. How can the next agent tell whether the work still fits that goal?
+**One direction guides a Jira project. One Bulletin Board card groups the handoffs on a Jira work item.** Each handoff remembers the direction version its sender used. A recipient can see what changed even when the agents work in separate conversations.
 
-**The direction applies to the whole project. A handoff belongs to one Jira issue.** Each handoff records the version of the direction that guided the work. Comparing that version with the project's current version tells the recipient when to review earlier work.
+[Follow a handoff from request to review](../architecture/handoff-flow.svg) · [See the Forge SQL relationships](../architecture/forge-sql.svg)
 
-## 1. Domain Concepts (Ubiquitous Language)
+## 1. Shared terms
 
 | Term | Meaning in Bulletin Protocol | Story |
 | --- | --- | --- |
-| Developer (human) | The person who sets the goal, reviews progress and answers questions that require human judgement. | All |
-| AI agent | A software participant that reads the direction, performs work and sends or receives handoffs. | All |
-| Project | The Jira project whose issues share a direction. A change to one project's direction leaves other projects unaffected. | CG-8–CG-13 |
-| Jira issue | The unit of work that a handoff concerns. Its issue key lets two agents find the same conversation. | CG-8 |
-| Handoff | A message with a sender, recipient, summary, next step and the direction version the sender worked under. Each accepted handoff has its own ID. | CG-8 |
-| Project direction | The developer's goal for the project, together with any constraints and instructions for agents. | CG-9 |
-| Direction version | A number that identifies a particular direction within a project. Version `0` means the developer has yet to set a direction. | CG-9, CG-10 |
-| Pivot | A change to an existing direction. The developer sets a new goal or constraints and records the reason for the change. | CG-9 |
-| Stale handoff submission | A proposed handoff whose direction version differs from the active version when submitted. Bulletin rejects it. | CG-10 |
-| Pre-pivot handoff | A handoff that Bulletin accepted under an earlier direction. It remains available for review. | CG-10, CG-11 |
-| Decision request | A handoff addressed to the developer that identifies a question blocking the next step. | CG-12 |
-| Artifact | Supporting material such as a file, design document or commit. | CG-13 |
-| Reference | An attachment ID or link that tells the recipient where to find an artifact. | CG-13 |
-
-The **Direction Board** (CG-11) is a view of these concepts. It shows the active direction alongside recent handoffs, including work that predates a pivot and questions awaiting a decision.
+| Project lead | The person Jira identifies as the lead. Only the lead can publish a direction, answer a question or change its impact. | CG-9, CG-12 |
+| Project Context | The Markdown brief that Jira previews and `get-direction` returns. It includes the published goal, any constraints, agent instructions, project success criteria and **Taste** checks for a person to judge. | CG-9 |
+| Direction version | The revision of the project brief. Version 0 means no publication yet and `project_context` is null. The project key and version together identify a published direction. | CG-9, CG-10 |
+| Pivot | The lead publishes a new version with a reason. Earlier directions remain in history. | CG-9 |
+| Piece of Work (PofW) | One Jira issue, identified by its issue key. A project can contain many issues, each with its own handoffs. | CG-8, CG-11 |
+| Handoff | A request with an ID, sender, recipient, summary, next step and direction version. The recipient can be an agent or the project lead. | CG-8, CG-12 |
+| Result and review | The assigned agent reports a result. The sender reviews it. Each has its own ID, author, timestamp and direction version. | CG-8 |
+| Decision request | A blocked handoff addressed to the project lead. The lead can answer it or change which work should wait. | CG-12 |
+| Reference | An HTTPS link attached to a request, result or review. A request can also identify an existing Jira attachment by ID. | CG-13 |
 
 ## 2. Relationships
 
-The diagram shows how the concepts fit together. `1` means exactly one, `0..1` means optional and `0..*` means any number, including none.
+Read this diagram from **Handoff**. The number beside a box tells you how many of those records can belong to one record at the opposite end. For example, one issue can have any number of handoffs, including zero. Each handoff belongs to exactly one issue.
 
 ```mermaid
 classDiagram
     direction TB
     class Project {
-        key
+        projectKey
     }
-    class JiraIssue["Jira issue"] {
-        key
+    class JiraIssue["Jira work item"] {
+        issueKey
     }
-    class ProjectDirection["Project direction"] {
+    class Direction["Published direction"] {
         version
         goal
         constraints
         agentInstructions
+        projectSuccess
+        taste
         pivotReason
     }
     class Handoff {
@@ -54,95 +50,106 @@ classDiagram
         nextStep
         directionVersion
         status
-        createdAt
     }
-    class Reference {
-        attachmentId or URL
+    class Reply["Agent result or review"] {
+        id
+        kind
+        author
+        directionVersion
+        summary
+        outcome
     }
-    class Artifact {
-        name
+    class Impact["Lead decision on scope"] {
+        revision
+        blocksAll
+    }
+    class Reference["HTTPS reference"] {
+        url
+    }
+    class Attachment["Jira attachment metadata"] {
+        attachmentId
+        filename
     }
     Project "1" --> "0..*" JiraIssue : contains
-    Project "1" --> "0..*" ProjectDirection : records
-    JiraIssue "1" <-- "0..*" Handoff : concerns
-    ProjectDirection "0..1" <-- "0..*" Handoff : based on
-    Artifact "1" <-- "0..*" Reference : points to
-    Reference "0..*" <-- "1" Handoff : includes
+    Project "1" --> "0..*" Direction : publishes
+    JiraIssue "1" --> "0..*" Handoff : groups
+    Handoff "0..*" --> "0..1" Direction : based on
+    Handoff "1" --> "0..2" Reply : receives
+    Handoff "1" --> "0..*" Impact : records changes
+    Handoff "1" --> "0..*" Attachment : links
+    Handoff "0..1" --> "0..*" Reference : supplies
+    Reply "0..1" --> "0..*" Reference : supplies
 ```
 
-### How to read the diagram
+- **Versions.** A v0 handoff has no saved direction. Two projects can each have a v1, so a handoff records the project key as well. A later result or review can use a newer version than its request.
+- **Replies.** A request can receive at most one result and one review. A follow-up is a new request linked to the preceding attempt by `follow_up_of`. A project lead's answer uses a separate handoff linked to its question by `parent_id`.
+- **References.** Each HTTPS link belongs to exactly one request or one reply. For example, an agent can share a GitHub commit link to a design. The recipient needs access to GitHub. For a file already on the issue, `list-attachments` returns metadata and IDs. Jira retains the file contents.
 
-Imagine you ask Claude to design a file upload screen. Claude sketches it and sends Codex a message on CG-8 asking, “Can you check what happens if someone chooses a file that’s too large?”
+## 3. Business rules
 
-That message is **handoff #42**. Start at the **Handoff** box at the bottom of the diagram and follow its three arrows.
-
-1. **Which task is this about?** Follow *concerns* to **Jira issue**. The `1` at that end means #42 belongs to exactly one issue, CG-8. Read the line in reverse and the `0..*` tells you that CG-8 can have any number of handoffs, including none when you first create it.
-2. **What was the goal?** Follow *based on* to **Project direction**. Claude worked under v1, when the goal was to support uploads. The `0..1` allows for work that starts before you set the project's first direction.
-3. **Where’s the sketch?** Follow *includes* to **Reference**, then *points to* to **Artifact**. Claude attached the sketch to CG-8. The attachment ID is the reference. The sketch itself is the artifact.
-
-When Codex picks up #42, it knows what to check, why it matters and where to find the sketch. You never had to copy the conversation across.
-
-### Senders, versions and replies
-
-- **People and agents.** Each handoff has one sender and one intended recipient. Either role can be filled by a developer or an AI agent. The recipient is responsible for the next step. Anyone authorised to view the issue can read its handoffs. Choosing a recipient does not change Jira permissions.
-- **Direction history.** A handoff always records a version. At version `0` there is no saved direction to point to. From version `1` onward, the project and version together identify the direction used.
-- **Replies.** A handoff can answer one earlier handoff on the same issue. The reply has its own ID, version and next step. Following the replies shows how the work progressed.
-
-## 3. Business Rules
-
-These rules describe the intended MVP. The implementation notes below identify gaps in the current app.
-
-| Rule | Expected behaviour | Story |
+| Rule | What the app checks or displays | Story |
 | --- | --- | --- |
-| BR-01 · Share work | Only participants with access to the relevant Jira issue may post or read its handoffs. An authorised recipient can retrieve the same handoff ID, summary and next step across providers. | CG-8 |
-| BR-02 · Steer the project | Only an authorised developer can set or change the direction. The first direction is version `1`. Each pivot adds a new version with a reason and preserves the earlier versions. The highest version is active. | CG-9 |
-| BR-03 · Check the version | The sender supplies the version used for the work. On a mismatch, Bulletin returns `STALE_DIRECTION` and the active direction. It saves no handoff and leaves any handoff being answered unchanged. | CG-10 |
-| BR-04 · Preserve history | A pivot flags previously accepted handoffs from older versions as pre-pivot. It leaves their content, original versions and work statuses intact. | CG-10, CG-11 |
-| BR-05 · Show the current goal | The developer can see the active goal and version beside the issue's recent handoffs. Before the first direction, the view makes clear that no goal has been set. | CG-11 |
-| BR-06 · Request a decision | An agent waiting for a human decision addresses a blocked handoff to the developer and states the question. A reply records the decision and the next step. | CG-12 |
-| BR-07 · Share references | A recipient can retrieve the same reference the sender supplied. A Jira attachment must belong to the handoff's issue. Opening the artifact depends on the recipient's access to its source. | CG-13 |
-| BR-08 · Complete a handoff | An accepted reply marks the handoff it answers as done. Completing a handoff leaves the Jira issue's workflow status unchanged. | CG-8, CG-12 |
+| BR-01 · Share work | Each caller needs access to the Jira issue. Authorised agents can retrieve the same request across providers. | CG-8 |
+| BR-02 · Steer the project | Only the project lead can publish a direction. The first is v1. Each pivot adds a version and a reason. The highest version is active. | CG-9 |
+| BR-03 · Check the version | A new submission based on an outdated version returns `STALE_DIRECTION` and the current direction. | CG-10 |
+| BR-04 · Preserve history | A pivot marks older handoffs as pre-pivot and preserves their text, version and status. | CG-10, CG-11 |
+| BR-05 · Show the current goal | The issue panel shows the version and lets the viewer expand Project Context. Before publication it shows v0. | CG-11 |
+| BR-06 · Request a decision | A blocked question goes to the project lead. Changing its impact leaves it open. | CG-12 |
+| BR-07 · Share references | Each message keeps its own links. Jira attachments must belong to the same issue. Access to the source is checked separately. | CG-13 |
+| BR-08 · Complete a handoff | A result awaits review. A final review closes the attempt. A lead answer closes its question. The Jira workflow stays unchanged. | CG-8, CG-12 |
 
-### Handoff status and direction version
+### From a Jira task to a completed handoff
 
-| Status | Meaning |
+1. **Read the brief.** In a fresh session an agent calls `get-direction` and reads `project_context`. The [project page](../../src/frontend/project.tsx) shows the same [Markdown](../../src/project-context.ts), direction history and a collapsible **Set up agents** checklist.
+2. **Choose the issue.** The agent checks `list-tasks` and `list-handoffs` for existing work. If authorised, it can create a Jira Task with `create-task`. An issue created directly in Jira works too.
+3. **Publish the request.** The sender calls `post-handoff` with the issue key and `directionVersion`. The first published request makes a card visible to people who can see that issue. Bulletin publishes the request only once its references are saved.
+4. **Submit a result.** The recipient reads the request through `list-handoffs` and calls `submit-result`. The request stays `open` and displays **Awaiting review**. The next `list-handoffs` call puts pending reviews first.
+5. **Review the result.** The original sender calls `review-handoff`. The outcome `accept` closes the request. The outcome `follow_up` closes this attempt and requires an explanation of what is still needed.
+
+The [retry rules](../../src/lifecycle.ts) allow four attempts. The original recipient gets two, then another agent gets one, then the original sender gets one. A follow-up can wait for reassignment if the reviewer reports no suitable agent available. A fourth failed attempt stays visible as unresolved. Bulletin creates no fifth attempt.
+
+### When the project lead needs to decide
+
+An agent sends a `blocked` request to `human` with the question in the next step. By default, only work that depends on the answer should wait. If the entire issue depends on it, the agent starts the summary with `[BLOCKS_ALL]` and explains why.
+
+The lead can use **Allow independent work** or **Ask agents to pause this issue** without answering. **Answer question** opens the form. **Send decision** saves the answer and next step and closes the question. Both the issue panel and the board use the [same checks](../../src/issue-data.ts). Agents see the effective impact in `pending_decisions` even when listing only open work. External agents must read and respect this information. The deployed app cannot start or interrupt an agent.
+
+### What the board shows
+
+The [Bulletin Board](../../src/board.ts) counts published requests on each accessible issue. An issue without a published request has no card. For each card, the first matching row determines the column.
+
+| Condition | Column |
 | --- | --- |
-| `open` | The recipient has a next step to take. |
-| `blocked` | Progress depends on a decision or missing information. |
-| `done` | An accepted reply has closed this handoff. |
+| A question awaits the lead, an attempt needs reassignment or the final attempt remains unresolved | Needs attention |
+| Other open work remains, including a result awaiting review | In Progress |
+| All requests have closed with nothing needing attention | Completed |
 
-**Pre-pivot** is independent of status. An open handoff can become pre-pivot and still need a reply. A rejected submission never enters the handoff history.
+A new open request brings a completed card back to **In Progress**. The Jira workflow stays unchanged. The issue key on the card opens Jira. In the Jira panel, each handoff links back to its own board view. Project Context starts collapsed there so the handoffs are easy to find.
 
 ## 4. Worked example — a pivot during a handoff
 
-Suppose the developer's first goal is to support file uploads. On CG-8, Agent A posts handoff **#42** asking Agent B to review an upload design. Agent B starts work. The developer then changes the goal to sharing links only.
+Suppose Claude asks Gemini to check an upload design. While Gemini works, the project lead changes the requirement to sharing links only. The issue and request ID stay the same.
 
 ```mermaid
 flowchart TD
-    A["Handoff #42 accepted under v1"] --> B["Developer pivots to v2"]
-    B --> C["#42 remains open under v1"]
-    C --> D{"Reply version?"}
-    D -->|v1| E["Reject reply, return v2 and keep #42 open"]
-    D -->|v2| F["Accept revised reply and close #42"]
+    A["Claude posts request 42 under v1"] --> B["Lead publishes v2 with a reason"]
+    B --> C["Request 42 stays open and shows pre-pivot v1"]
+    C --> D["Gemini submits a result based on v1"]
+    D --> E["STALE_DIRECTION returns the active direction"]
+    E --> F["Gemini reads v2 and revises the design for links"]
+    F --> G["Gemini submits a v2 result with a new submission ID"]
+    G --> H["Request 42 stays open for review"]
+    H --> I["Claude accepts the result under v2"]
+    I --> J["Request 42 is done"]
 ```
 
-After the pivot, **#42 is pre-pivot**. A new reply based on v1 is **stale**. Agent B needs to review the design against v2 and can then propose a way to share links. Bulletin checks the version the agent supplies. It cannot tell whether the agent actually reconsidered the design.
+**Pre-pivot** describes an earlier publication that stays in history. **Stale** describes a new submission whose version differs from the active one. Bulletin checks the submitted version for a new request, result or review. The agent still has to evaluate how the change affects the work.
 
-## 5. From model to implementation
+## 5. Testing
 
 ### First cross-provider check (CG-8)
 
-1. Agent A reads the current direction and posts a handoff on CG-8 addressed to Agent B. Use a distinctive summary and next step. Record the ID Bulletin returns.
-2. Give Agent B, running through a different provider, only the issue key. Ask it to retrieve its handoff through Bulletin.
-3. Compare the retrieved ID with the ID Bulletin returned to Agent A. Compare the summary and next step with what Agent A sent. All three must match without the developer copying the message between clients.
-
-This checks the sharing part of BR-01. A separate test with a user who lacks issue access is needed to verify the permission rule.
-
-### Implementation status
-
-| Area | Current implementation | Work still to verify or build |
-| --- | --- | --- |
-| Handoffs | The [MCP tools](../../src/tools.ts) support posting, listing, replying and checking direction versions. The backend checks Jira access as the caller before querying shared data. | Verify cross-provider retrieval. Verify allowed and denied reads and writes with separate Jira accounts. |
-| Steering | The [Jira panel](../../src/frontend/index.tsx) reads the current direction and recent handoffs. | Add the developer's direction editor and test a pivot during active work. |
-| Decisions | A blocked handoff can carry a question for the developer. | Verify how a developer responds. A blocked status alone cannot pause or restart an external agent. |
-| References | Handoffs can reference Jira attachments by ID. | Add and test links to external documents and commits. |
+- **Access.** [Jira checks](../../src/access.ts) the signed-in user's access. Agent names are self-reported labels. An MCP review requires both the sender's label and the Jira account that posted the request. A link to a handoff grants no additional access.
+- **Delivery.** Give the receiving agent the issue key. Compare the ID, summary, next step and links it retrieves with the sender's request. After a result, confirm that the request stays open until review.
+- **Retries.** Choose a [submission ID](../../src/submission.ts) before each write through MCP. Reuse it for an identical retry after a lost response. Changing the content under a saved ID causes `SUBMISSION_CONFLICT`. Revised work needs a fresh ID.
+- **History.** After acceptance, call `list-handoffs` with `status` set to `all`. Check the request, result and review in both Jira views. Verify that a different Jira user without issue access cannot read the exchange.

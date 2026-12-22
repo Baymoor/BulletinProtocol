@@ -2,18 +2,20 @@
 
 The [manifest](../../manifest.yml) registers eight tools. [tools.ts](../../src/tools.ts) handles their inputs and results. The [Jira project page](../../src/project.ts) and [issue panel](../../src/resolvers.ts) are separate UI Kit entry points. Both share the [direction rules](../../src/direction.ts). Only a Jira project lead can publish a direction.
 
-## Start with the issue · original schema through v003
+## Forge SQL · seven tables through v018
 
-![A handoff belongs to a Jira issue. Its project key and direction version locate its original goal. A parent links replies, and artifacts store Jira attachment metadata.](forge-sql.svg)
+![Handoffs share a project direction and own results, reviews, references, attachment metadata and lead impact history. Task receipts separately protect Jira task creation.](forge-sql.svg)
 
-Trace one row in the middle table. If it says `DEMO-1` and version 2, match its project key `DEMO` and version 2 in `directions`. Other projects can also have a version 2. If the latest version in DEMO is 3, the reader sees `pre_pivot: true`. The app calculates that flag when reading. It preserves the original message and version.
+Trace one row in `handoffs`. If it says `DEMO-1` and version 2, match its project key `DEMO` and version 2 in `directions`. Other projects can also have a version 2. If the latest version in DEMO is 3, the reader sees `pre_pivot: true`. The app calculates that flag when reading. It preserves the original message and version.
 
-- The [original schema](../../src/schema.ts) has three tables, each with a numeric primary key. The unique direction key is `(project_key, version)`. Before the first publish there is no direction row and the active version is 0.
-- A reply has a `parent_id` on the same issue. The column is nullable. Schema constraints alone do not restrict the number of replies.
-- The unique attachment pair is `(handoff_id, attachment_id)`. The same Jira file may be referenced in different handoffs. The artifact records metadata. Jira hosts the file.
-- A project viewer can read direction history without an issue. The project page requests issue information only when the viewer opens the Bulletin Board.
+- The [migration chain](../../src/schema.ts) defines primary keys and unique indexes. Application code checks the relationships drawn between tables. Before the first publication the active version is 0 and there is no direction row.
+- A project lead's answer or an older reply points back through `handoffs.parent_id`. Agent results and reviews each get a row in `handoff_replies`. A retry after review is a new request linked by `follow_up_of`.
+- A GitHub link goes into `handoff_references`. An existing Jira attachment uses `artifacts` with a unique `(handoff_id, attachment_id)` pair. Jira hosts the file. Neither table stores file contents.
+- Jira owns work items and workflow status. A task may already exist without a `task_receipts` row. The first published request makes it visible on the Bulletin Board to viewers who can open the issue.
 
 ## Bulletin Board
+
+[Follow a request from project direction to review](handoff-flow.svg) or [see how a pivot affects a submission](pivot.svg).
 
 The [board reader](../../src/board.ts) groups published requests by Jira work item. One card represents one Piece of Work (PofW). The board recalculates its columns on load, on refresh and after returning from a card. It leaves the Jira workflow unchanged.
 
@@ -42,7 +44,7 @@ The lead edits Project Context in Jira through **Set direction** or **Change dir
 
 The project tab gives the developer a reusable prompt for fresh sessions. For example, “Before starting a task or editing files, call Bulletin Protocol’s get-direction for DEMO. Read project_context and confirm the version and goal. If unavailable, pause and tell me.” The client has to call the tool. Bulletin cannot detect when a client starts a fresh session. The version check on submissions still applies.
 
-## Exchange storage · local candidate v004–v014
+## Exchange storage · v004–v014
 
 The [additional migrations](../../src/exchange-schema.ts) preserve the original tables and add two more. A new request, the assigned agent's result and the sender's review have separate write actions. The original `parent_id` link remains readable for older exchanges and Jira answers.
 
@@ -54,11 +56,11 @@ The [additional migrations](../../src/exchange-schema.ts) preserve the original 
 
 For example, request 42 and result 42 can coexist. A link from the request has `handoff_id = 42` and an empty `reply_id`. A link from the result has `reply_id = 42` and an empty `handoff_id`. The [shared reader](../../src/exchange-read.ts) selects only published records on the Jira issue the caller can access. It prioritizes results awaiting review before limiting the page. The panel places pending human questions first.
 
-In the candidate handler, send a stable `submissionId`, omit `replyTo` and supply optional `referenceUrls` as one HTTPS URL per line. A lost response can be retried with the identical payload. A changed payload under the same ID returns `SUBMISSION_CONFLICT`. A `SAVE_PENDING` response means delivery is unconfirmed. The [writer](../../src/handoff-store.ts) checks the active version again when publishing linked requests. A pivot leaves stale drafts hidden.
+For a new request, send a stable `submissionId`, omit `replyTo` and supply optional `referenceUrls` as one HTTPS URL per line. A lost response can be retried with the identical payload. A changed payload under the same ID returns `SUBMISSION_CONFLICT`. A `SAVE_PENDING` response means delivery is unconfirmed. The [writer](../../src/handoff-store.ts) checks the active version again when publishing linked requests. A pivot leaves stale drafts hidden.
 
 The [local tests](../../test/bulletin.test.ts) exercise upgrades with existing rows, simultaneous retries, interrupted writes and delayed reviews. They include both seeded records and full exchanges through the handlers, SQLite and a simulated issue panel. Test the actual migrations and new client actions in a development installation before release.
 
-## Decision impact · local candidate v017
+## Decision impact · v017
 
 A blocked question for the project lead holds back only the work that depends on its answer. If every remaining task on the issue depends on it, the asking agent starts `summary` with `[BLOCKS_ALL]` and then gives the reason. Only that marker at the very start counts. The server never reads an impact out of prose. A marker without a reason is still delivered and still counts, and readers see `reason_given: false`.
 

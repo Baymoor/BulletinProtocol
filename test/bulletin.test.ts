@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, mock, test } from 'node:test';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import type { ReactElement } from 'react';
@@ -234,6 +235,25 @@ function applyMigrations(start = 0, end = migrations.length) {
   }
 }
 afterEach(() => database.close());
+
+test('SQL: the ERD shows every table, field and primary key after all migrations', () => {
+  // Use the migrated database so ALTER TABLE additions count too. Comparing
+  // field names per table catches a column drawn on the wrong side of a link.
+  const diagram = readFileSync('docs/architecture/forge-sql.svg', 'utf8');
+  const tables = database.prepare(
+    "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+  ).all().map(row => String(row.name));
+  const cards = [...diagram.matchAll(/<g id="(\w+)"[^>]*>([\s\S]*?)<\/g>/g)];
+  assert.deepEqual(cards.map(match => match[1]).sort(), tables, 'ERD tables');
+
+  for (const [, table, card] of cards) {
+    const columns = database.prepare('SELECT name, pk FROM pragma_table_info(?) ORDER BY name').all(table);
+    const fields = [...card.matchAll(/class="field( pk)?">(\w+)<\/text>/g)];
+    assert.deepEqual(fields.map(field => field[2]).sort(), columns.map(column => column.name), table);
+    const primary = fields.filter(field => field[1]).map(field => field[2]).sort();
+    assert.deepEqual(primary, columns.filter(column => column.pk).map(column => column.name), table + ' primary key');
+  }
+});
 
 const panel = (projectKey = 'CG') => handler({
   call: { functionKey: 'getPanelData' },

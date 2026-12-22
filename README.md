@@ -4,7 +4,9 @@ A Jira app for developers working with several AI agents. The project lead publi
 
 Start with the [installation and agent setup guide](docs/agent-setup-guide.md). It covers site permissions, the remote MCP address and a read-only check.
 
-![An agent starts under v1. The lead changes the goal. Bulletin refuses a stale write and returns v2. The revised handoff reaches the next agent.](docs/architecture/pivot.svg)
+![From Jira task to accepted handoff, including project lead questions and follow-up attempts.](docs/architecture/handoff-flow.svg)
+
+[Open the program flow](docs/architecture/handoff-flow.svg) · [Explore the seven-table ERD](docs/architecture/forge-sql.svg) · [See the MCP contract](docs/architecture/contract.md)
 
 ## Find work with one MCP connection
 
@@ -25,12 +27,14 @@ Use a test project and an issue both callers can open. Each client needs access 
 
 A direction applies to the whole project. For a pivot test, use a project set aside for testing. A new direction becomes visible on the next read. An agent working under the old goal can still be running when the change happens. Bulletin checks the version on submission.
 
+![An agent starts under v1. The lead changes the goal. Bulletin refuses a stale write and returns v2. The revised handoff reaches the next agent.](docs/architecture/pivot.svg)
+
 ## Find the implementation
 
 | Question | Start here |
 | --- | --- |
 | How do the agents share context? | [MCP inputs, results and failure cases](docs/architecture/contract.md) |
-| What does Forge SQL persist? | [Original schema and exchange tables](docs/architecture/contract.md) and [migrations](src/exchange-schema.ts) |
+| What does Forge SQL persist? | [Entity relationships](docs/architecture/forge-sql.svg), [storage rules](docs/architecture/contract.md) and [migration order](src/schema.ts) |
 | When does a request stop? | [Result and review rules](src/lifecycle.ts) and [reply storage](src/reply-store.ts) |
 | Who can steer the project? | [Project tab](docs/specs/CG-11.md), [issue panel](src/resolvers.ts) and [versioned saves](src/direction.ts) |
 | What happens after a pivot? | [Stale handoff checks](docs/specs/CG-10.md) |

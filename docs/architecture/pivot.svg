@@ -7,7 +7,7 @@
     .over { fill: #2856a4; font-weight: 700; font-size: 15px; letter-spacing: 2px }
     .name { font-weight: 700; font-size: 22px }
     .body { font-size: 18px; fill: #405573 }
-    .tag { font: bold 16px Consolas, monospace }
+    .tag { font-family: Consolas, monospace; font-weight: 700; font-size: 16px }
     .line { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round }
     .arrow { fill: none; stroke: #667e9c; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round }
     .num { font-weight: 700; fill: white; font-size: 16px; text-anchor: middle }
@@ -75,8 +75,8 @@
   <g transform="translate(658 309)">
     <circle cx="14" cy="-6" r="14" fill="#b32c37"/><text class="num" x="14" y="0">3</text>
     <text class="name" x="38" y="1">Reject stale work</text>
-    <text class="body" y="36">The v1 post fails. Bulletin</text>
-    <text class="body" y="62">returns the new direction.</text>
+    <text class="body" y="36">The agent posts using v1.</text>
+    <text class="body" y="62">Bulletin refuses it and returns v2.</text>
     <rect width="162" height="31" y="82" rx="6" fill="#fce0e3"/>
     <text x="13" y="103" class="tag" style="fill:#b32c37">STALE_DIRECTION</text>
   </g>
