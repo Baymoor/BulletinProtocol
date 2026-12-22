@@ -21,22 +21,19 @@ import {
   Box,
   Button,
   ButtonGroup,
-  ErrorMessage,
   Form,
   FormFooter,
   FormHeader,
   FormSection,
-  HelperMessage,
   Inline,
-  Label,
   Lozenge,
   SectionMessage,
   Stack,
   Text,
-  TextArea,
   xcss,
 } from '@forge/react';
 import { DIRECTION_LIMITS, type Direction } from '../contracts';
+import DirectionFieldEditor from './DirectionFieldEditor';
 
 // Use the same limits for the UI counters and server-side validation.
 export const {
@@ -109,11 +106,6 @@ function nonEmpty(value: string | null | undefined): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-}
-
-// Extract a string value safely from a UI Kit TextArea change event.
-function readEventValue(event: { target?: { value?: unknown } } | undefined): string {
-  return typeof event?.target?.value === 'string' ? event.target.value : '';
 }
 
 // Validate the controlled fields against trimmed required and max-length rules.
@@ -237,10 +229,6 @@ function DirectionForm({
   const conflictPivotReason = conflict !== null ? nonEmpty(conflict.pivot_reason) : null;
   const conflictSince = conflict !== null ? nonEmpty(conflict.since) : null;
 
-  const goalFieldId = 'direction-goal-input';
-  const constraintsFieldId = 'direction-constraints-input';
-  const agentInstructionsFieldId = 'direction-agent-instructions-input';
-  const pivotReasonFieldId = 'direction-pivot-reason-input';
   const checks = [
     {
       name: 'projectSuccess', id: 'direction-project-success', label: 'Project success',
@@ -269,26 +257,6 @@ function DirectionForm({
   const handleReview = () => {
     if (saving || !hasConflict) return;
     onReview();
-  };
-
-  const handleGoalChange = (event: { target?: { value?: unknown } }) => {
-    if (saving) return;
-    onGoalChange(readEventValue(event));
-  };
-
-  const handleConstraintsChange = (event: { target?: { value?: unknown } }) => {
-    if (saving) return;
-    onConstraintsChange(readEventValue(event));
-  };
-
-  const handleAgentInstructionsChange = (event: { target?: { value?: unknown } }) => {
-    if (saving) return;
-    onAgentInstructionsChange(readEventValue(event));
-  };
-
-  const handlePivotReasonChange = (event: { target?: { value?: unknown } }) => {
-    if (saving) return;
-    onPivotReasonChange(readEventValue(event));
   };
 
   const headerTitle = isPivot
@@ -430,138 +398,35 @@ function DirectionForm({
               </SectionMessage>
             )}
 
-            {/* Project goal field (required, max 2000 trimmed chars) */}
-            <Stack space="space.050">
-              <Label labelFor={goalFieldId}>Project goal *</Label>
-              <TextArea
-                id={goalFieldId}
-                name="goal"
-                value={goal}
-                onChange={handleGoalChange}
-                isRequired
-                isDisabled={saving}
-                isInvalid={validation.goalError !== null}
-                aria-invalid={validation.goalError !== null}
-                minimumRows={3}
-                placeholder="What should change for the person using this project?"
-                testId="direction-goal-input"
-              />
-              {validation.goalError ? (
-                <ErrorMessage testId="direction-goal-error">{validation.goalError}</ErrorMessage>
-              ) : (
-                <HelperMessage testId="direction-goal-helper">
-                  Required. {validation.goalTrimmedLength}/{MAX_GOAL_LENGTH} characters.
-                </HelperMessage>
-              )}
-            </Stack>
-
-            {/* Constraints field (optional, max 4000 trimmed chars) */}
-            <Stack space="space.050">
-              <Label labelFor={constraintsFieldId}>Constraints (optional)</Label>
-              <TextArea
-                id={constraintsFieldId}
-                name="constraints"
-                value={constraints}
-                onChange={handleConstraintsChange}
-                isDisabled={saving}
-                isInvalid={validation.constraintsError !== null}
-                aria-invalid={validation.constraintsError !== null}
-                minimumRows={3}
-                placeholder="List scope boundaries, non-goals, or platform limits agents must respect."
-                testId="direction-constraints-input"
-              />
-              {validation.constraintsError ? (
-                <ErrorMessage testId="direction-constraints-error">
-                  {validation.constraintsError}
-                </ErrorMessage>
-              ) : (
-                <HelperMessage testId="direction-constraints-helper">
-                  Optional. {validation.constraintsTrimmedLength}/{MAX_CONSTRAINTS_LENGTH}{' '}
-                  characters.
-                </HelperMessage>
-              )}
-            </Stack>
-
-            {/* Agent instructions field (optional, max 4000 trimmed chars) */}
-            <Stack space="space.050">
-              <Label labelFor={agentInstructionsFieldId}>Agent instructions (optional)</Label>
-              <TextArea
-                id={agentInstructionsFieldId}
-                name="agentInstructions"
-                value={agentInstructions}
-                onChange={handleAgentInstructionsChange}
-                isDisabled={saving}
-                isInvalid={validation.agentInstructionsError !== null}
-                aria-invalid={validation.agentInstructionsError !== null}
-                minimumRows={3}
-                placeholder="Share working norms, handoff conventions, or verification steps for agents."
-                testId="direction-agent-instructions-input"
-              />
-              {validation.agentInstructionsError ? (
-                <ErrorMessage testId="direction-agent-instructions-error">
-                  {validation.agentInstructionsError}
-                </ErrorMessage>
-              ) : (
-                <HelperMessage testId="direction-agent-instructions-helper">
-                  Optional. {validation.agentInstructionsTrimmedLength}/
-                  {MAX_AGENT_INSTRUCTIONS_LENGTH} characters.
-                </HelperMessage>
-              )}
-            </Stack>
-
+            <DirectionFieldEditor
+              id="direction-goal" name="goal" label="Project goal"
+              value={goal} onChange={onGoalChange} saving={saving} error={validation.goalError}
+              placeholder="What should change for the person using this project?"
+            />
+            <DirectionFieldEditor
+              id="direction-constraints" name="constraints" label="Constraints"
+              value={constraints} onChange={onConstraintsChange}
+              saving={saving} error={validation.constraintsError}
+              placeholder="List scope boundaries, non-goals, or platform limits agents must respect."
+            />
+            <DirectionFieldEditor
+              id="direction-agent-instructions" name="agentInstructions" label="Agent instructions"
+              value={agentInstructions} onChange={onAgentInstructionsChange}
+              saving={saving} error={validation.agentInstructionsError}
+              placeholder="Share working norms, handoff conventions, or verification steps for agents."
+            />
             {checks.map(check => (
-              <Stack key={check.name} space="space.050">
-                <Label labelFor={check.id + '-input'}>{check.label} (optional)</Label>
-                <Text size="small">{check.question}</Text>
-                <TextArea
-                  id={check.id + '-input'}
-                  name={check.name}
-                  value={check.value}
-                  onChange={event => { if (!saving) check.onChange(readEventValue(event)); }}
-                  isDisabled={saving}
-                  isInvalid={Boolean(check.error)}
-                  aria-invalid={Boolean(check.error)}
-                  minimumRows={2}
-                  testId={check.id + '-input'}
-                />
-                {check.error ? (
-                  <ErrorMessage testId={check.id + '-error'}>{check.error}</ErrorMessage>
-                ) : (
-                  <HelperMessage testId={check.id + '-helper'}>
-                    {check.value.trim().length}/{DIRECTION_LIMITS[check.name]} characters.
-                  </HelperMessage>
-                )}
-              </Stack>
+              <DirectionFieldEditor key={check.name} {...check} saving={saving} />
             ))}
 
             {/* There is no previous goal to explain on the first save. */}
             {isPivot && (
-              <Stack space="space.050">
-                <Label labelFor={pivotReasonFieldId}>Pivot reason *</Label>
-                <TextArea
-                  id={pivotReasonFieldId}
-                  name="pivotReason"
-                  value={pivotReason}
-                  onChange={handlePivotReasonChange}
-                  isRequired
-                  isDisabled={saving}
-                  isInvalid={validation.pivotReasonError !== null}
-                  aria-invalid={validation.pivotReasonError !== null}
-                  minimumRows={2}
-                  placeholder={`Explain why the project is pivoting from v${baseVersion} to v${targetVersion}.`}
-                  testId="direction-pivot-reason-input"
-                />
-                {validation.pivotReasonError ? (
-                  <ErrorMessage testId="direction-pivot-reason-error">
-                    {validation.pivotReasonError}
-                  </ErrorMessage>
-                ) : (
-                  <HelperMessage testId="direction-pivot-reason-helper">
-                    Required when pivoting from v{baseVersion}.{' '}
-                    {validation.pivotReasonTrimmedLength}/{MAX_PIVOT_REASON_LENGTH} characters.
-                  </HelperMessage>
-                )}
-              </Stack>
+              <DirectionFieldEditor
+                id="direction-pivot-reason" name="pivotReason" label="Pivot reason"
+                value={pivotReason} onChange={onPivotReasonChange}
+                saving={saving} error={validation.pivotReasonError}
+                placeholder={`Explain why the project is pivoting from v${baseVersion} to v${targetVersion}.`}
+              />
             )}
           </Stack>
         </FormSection>

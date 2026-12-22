@@ -192,6 +192,22 @@ test('CG-11: renders unset v0 direction and empty handoff state using only appro
   assert.equal(findByTestId(blankGoalTree, 'direction-card'), undefined);
 });
 
+test('CG-11: Project Context keeps paragraphs and list items on distinct lines in Jira', () => {
+  const tree = expand(DirectionOverview({
+    direction: {
+      ...UNSET_DIRECTION, version: 2, goal: 'First paragraph\r\n\r\nSecond paragraph',
+      constraints: '- Public links\n- No uploads', pivot_reason: 'Simpler setup\rFewer permissions',
+    },
+    handoffs: [], refreshing: false, onRefresh: () => {},
+  }));
+  const card = findByTestId(tree, 'direction-card');
+  const lines = findAll(card, item => item.type === 'Text').map(collectText);
+  for (const line of ['First paragraph', 'Second paragraph', '- Public links', '- No uploads',
+    'Simpler setup', 'Fewer permissions']) {
+    assert.ok(lines.includes(line), 'Expected a separate line for ' + line);
+  }
+});
+
 test('CG-11: renders active direction fields when present and hides blank optional fields', () => {
   const fullDirection: Direction = {
     version: 2,
