@@ -32,6 +32,9 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
   const [data, setData] = useState<PanelData | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  // Keep the full project brief out of the way until this viewer asks for
+  // it. Opening a different card mounts a fresh workspace, collapsed again.
+  const [contextExpanded, setContextExpanded] = useState(false);
   const [editingDirection, setEditingDirection] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -231,6 +234,8 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
       )}
       <DirectionOverview
         focused={handoffId !== undefined}
+        contextExpanded={contextExpanded}
+        onToggleContext={() => setContextExpanded(open => !open)}
         direction={data.direction}
         handoffs={data.handoffs}
         refreshing={refreshing || saving}

@@ -180,6 +180,7 @@ test('Issue review compatibility: preserves v0 direction, legacy replyTo items, 
   const tree = expand(
     DirectionOverview({
       direction: UNSET_DIRECTION,
+      contextExpanded: true,
       handoffs: [
         makeHandoff({
           id: 22,
@@ -532,17 +533,18 @@ test('Issue review states: renders alertLead, awaitingReassignment, priority wei
       ],
       refreshing: false,
       onRefresh: () => {},
+      contextExpanded: true,
       onSteer: () => {},
     })
   );
 
   assertOnlyApprovedUiKit(tree);
 
-  // Only the two real top-bar buttons (Change direction + Refresh) may exist: zero fake review/reassign buttons.
+  // Only the real Refresh and Change direction buttons may exist here.
   const buttons = findAll(tree, (el) => el.type === 'Button');
   assert.deepEqual(
     buttons.map((btn) => btn.props?.testId),
-    ['direction-steer', 'direction-refresh-button']
+    ['direction-refresh-button', 'direction-steer']
   );
 
   // Card #60: followUpOf + alertLead + awaitingReassignment + both priority weights.

@@ -41,6 +41,8 @@ export interface DirectionOverviewProps {
   onRefresh: () => void;
   onSteer?: () => void;
   focused?: boolean;
+  contextExpanded?: boolean;
+  onToggleContext?: () => void;
   onAnswer?: (question: PanelHandoff) => void;
   onChangeImpact?: (handoffId: number, blocksAll: boolean) => void;
 }
@@ -342,9 +344,25 @@ function HandoffCard({ handoff, hasResult, onAnswer, onChangeImpact }: {
   );
 }
 
-// Both Jira views show the same current goal and controls. The project
-// page supplies only these props and never needs an issue or its handoffs.
-type SummaryProps = Pick<DirectionOverviewProps, 'direction' | 'refreshing' | 'onRefresh' | 'onSteer'>;
+// The project page owns its refresh button. Inside an issue the same button
+// lives beside the handoff count so refreshing never requires opening the brief.
+function RefreshButton({ refreshing, onRefresh }: Pick<DirectionOverviewProps, 'refreshing' | 'onRefresh'>) {
+  return (
+    <Button
+      appearance="subtle"
+      iconBefore="refresh"
+      isDisabled={refreshing}
+      onClick={onRefresh}
+      testId="direction-refresh-button"
+    >
+      {refreshing ? 'Refreshing...' : 'Refresh'}
+    </Button>
+  );
+}
+
+type SummaryProps = Pick<DirectionOverviewProps, 'direction' | 'refreshing' | 'onSteer'> & {
+  onRefresh?: () => void;
+};
 
 export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: SummaryProps) {
   const goal = nonEmpty(direction.goal);
@@ -379,15 +397,7 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
               {hasDirection ? 'Change direction' : 'Set direction'}
             </Button>
           )}
-          <Button
-            appearance="subtle"
-            iconBefore="refresh"
-            isDisabled={refreshing}
-            onClick={onRefresh}
-            testId="direction-refresh-button"
-          >
-            {refreshing ? 'Refreshing...' : 'Refresh'}
-          </Button>
+          {onRefresh && <RefreshButton refreshing={refreshing} onRefresh={onRefresh} />}
         </Inline>
       </Inline>
 
@@ -446,7 +456,10 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
   );
 }
 
-function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer, onAnswer, onChangeImpact, focused }: DirectionOverviewProps) {
+function DirectionOverview({
+  direction, handoffs, refreshing, onRefresh, onSteer, onAnswer, onChangeImpact,
+  focused, contextExpanded, onToggleContext,
+}: DirectionOverviewProps) {
   const blockedHandoffs = handoffs.filter((handoff) => handoff.status === 'blocked');
   const prePivotCount = handoffs.filter((handoff) => handoff.prePivot).length;
   // An ordinary result follows its original in time and appears above it
@@ -459,9 +472,6 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer
 
   return (
     <Stack space="space.250" testId="direction-overview">
-      {/* A direct link should put the selected thread above a long project brief. */}
-      {!focused && <DirectionSummary direction={direction} refreshing={refreshing} onRefresh={onRefresh} onSteer={onSteer} />}
-
       {/* Blocked work / decision alert banner: highlights items awaiting human intervention */}
       {blockedHandoffs.length > 0 && (
         <SectionMessage
@@ -493,13 +503,24 @@ function DirectionOverview({ direction, handoffs, refreshing, onRefresh, onSteer
             </Heading>
             <Badge appearance="default">{handoffs.length}</Badge>
           </Inline>
-          {focused && <Button appearance="subtle" iconBefore="refresh" isDisabled={refreshing} onClick={onRefresh}>Refresh</Button>}
           {prePivotCount > 0 && (
             <Lozenge appearance="moved">
               {prePivotCount} pre-pivot in history
             </Lozenge>
           )}
+          <Inline alignBlock="center" shouldWrap space="space.050">
+            {!focused && onToggleContext && (
+              <Button appearance="subtle" testId="issue-context-toggle" onClick={onToggleContext}>
+                {contextExpanded ? 'Hide Project Context' : `Project Context · v${direction.version}`}
+              </Button>
+            )}
+            <RefreshButton refreshing={refreshing} onRefresh={onRefresh} />
+          </Inline>
         </Inline>
+
+        {!focused && contextExpanded && (
+          <DirectionSummary direction={direction} refreshing={refreshing} onSteer={onSteer} />
+        )}
 
         {handoffs.length === 0 ? (
           <EmptyState

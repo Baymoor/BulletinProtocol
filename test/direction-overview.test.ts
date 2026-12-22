@@ -157,10 +157,11 @@ function makeHandoff(overrides: Partial<PanelHandoff> = {}): PanelHandoff {
   };
 }
 
-test('CG-11: renders unset v0 direction and empty handoff state using only approved UI Kit components', () => {
+test('CG-11: expanded context shows unset v0 beside the empty handoff state using only UI Kit', () => {
   const tree = expand(
     DirectionOverview({
       direction: UNSET_DIRECTION,
+      contextExpanded: true,
       handoffs: [],
       refreshing: false,
       onRefresh: () => {},
@@ -182,6 +183,7 @@ test('CG-11: renders unset v0 direction and empty handoff state using only appro
   const blankGoalTree = expand(
     DirectionOverview({
       direction: { ...UNSET_DIRECTION, version: 1, goal: '   ' },
+      contextExpanded: true,
       handoffs: [],
       refreshing: false,
       onRefresh: () => {},
@@ -194,6 +196,7 @@ test('CG-11: renders unset v0 direction and empty handoff state using only appro
 
 test('CG-11: Project Context keeps paragraphs and list items on distinct lines in Jira', () => {
   const tree = expand(DirectionOverview({
+    contextExpanded: true,
     direction: {
       ...UNSET_DIRECTION, version: 2, goal: 'First paragraph\r\n\r\nSecond paragraph',
       constraints: '- Public links\n- No uploads', pivot_reason: 'Simpler setup\rFewer permissions',
@@ -223,6 +226,7 @@ test('CG-11: renders active direction fields when present and hides blank option
   const fullTree = expand(
     DirectionOverview({
       direction: fullDirection,
+      contextExpanded: true,
       handoffs: [],
       refreshing: false,
       onRefresh: () => {},
@@ -248,6 +252,7 @@ test('CG-11: renders active direction fields when present and hides blank option
   // Whitespace-only optional fields must not render empty labels or callout boxes.
   const minimalTree = expand(
     DirectionOverview({
+      contextExpanded: true,
       direction: {
         version: 1,
         goal: 'Ship the MVP loop',
@@ -497,7 +502,7 @@ test('CG-12: only a waiting human question offers the lead an answer action', ()
 });
 
 test('CG-9/11: the steering button reflects the current direction and access', () => {
-  const base = { handoffs: [], direction: UNSET_DIRECTION, refreshing: false, onRefresh: () => {} };
+  const base = { handoffs: [], direction: UNSET_DIRECTION, contextExpanded: true, refreshing: false, onRefresh: () => {} };
   const button = (props: Parameters<typeof DirectionOverview>[0]) =>
     findByTestId(expand(DirectionOverview(props)), 'direction-steer');
   assert.equal(button(base), undefined);
