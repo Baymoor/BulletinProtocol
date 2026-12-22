@@ -345,13 +345,27 @@ test('Tasks: a new issue reaches the board on its first handoff and completes af
   assert.ok(sent.ok);
   const incoming = await listHandoffs({ issueKey: created.issue_key, toAi: 'gemini' }, colleague);
   assert.ok(incoming.ok && incoming.handoffs[0].id === sent.handoff_id);
-  assert.ok((await submitResult(resultFor(sent.handoff_id), colleague)).ok);
+  const result = await submitResult(resultFor(sent.handoff_id), colleague);
+  assert.ok(result.ok);
   assert.equal((await boardCards())[0].lane, 'progress');
-  assert.ok((await reviewHandoff(reviewFor(sent.handoff_id), actor)).ok);
+  const review = await reviewHandoff(reviewFor(sent.handoff_id), actor);
+  assert.ok(review.ok);
   const [card] = await boardCards();
   assert.equal(card.issueKey, created.issue_key);
   assert.equal(card.lane, 'completed');
   assert.equal(taskCreates.length, 1);
+
+  // The card count and the View handoffs button use different resolvers.
+  // Open the card as a lead and check the actual result and review.
+  const board = await openPanel(projectElement);
+  try {
+    await board.click('open-board');
+    await board.click('expand-' + created.issue_key);
+    const prefix = 'handoff-' + sent.handoff_id;
+    assert.ok(board.labels(sent.handoff_id).includes('Accepted'));
+    assert.equal(board.shown(prefix + '-result-' + result.reply_id).length, 1);
+    assert.equal(board.shown(prefix + '-review-' + review.reply_id).length, 1);
+  } finally { await board.close(); }
 });
 
 test('Tasks: two simultaneous submissions send only one create request to Jira', async () => {
@@ -393,6 +407,22 @@ test('CG-8: keep the previously deployed numeric page sizes in panel and MCP que
   assert.deepEqual(reads.map(text => text.split(/\s+/).slice(-2).join(' ')), [
     'LIMIT 20', 'LIMIT 10', 'LIMIT 3', 'LIMIT 1', 'LIMIT 25', 'LIMIT 10', 'LIMIT 10',
   ]);
+});
+
+test('Board and issue details sort without a correlated subquery in ORDER BY', async () => {
+  // SQLite accepts the nested lookup that failed in the DEV panel.
+  // Inspect the SQL sent by both routes, including when there are no rows.
+  const sorts: string[] = [];
+  beforeStatement = sql => {
+    if (/AS awaiting_review/i.test(sql)) sorts.push(sql.slice(sql.lastIndexOf('ORDER BY')));
+  };
+  await onProject('getBoardItem', issue);
+  await panel();
+  assert.equal(sorts.length, 2);
+  for (const sort of sorts) {
+    assert.match(sort, /^ORDER BY .*unresolved DESC/i);
+    assert.doesNotMatch(sort, /\b(SELECT|EXISTS)\b/i);
+  }
 });
 
 test('CG-8: the shared reader refuses unsafe page sizes before preparing any SQL', async () => {

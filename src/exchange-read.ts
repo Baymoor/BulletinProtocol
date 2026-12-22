@@ -106,10 +106,7 @@ export async function readExchanges(
     where.push(`(${status}) = ?`);
     params.push(options.status);
   }
-  const questionsFirst = options.panel
-    ? `CASE WHEN (${status}) = 'blocked' AND h.to_ai = 'human' OR h.to_ai = 'unassigned' THEN 0 ELSE 1 END, `
-    : '';
-  const page = await sql.prepare<IssueRow>(
+  const exchanges =
     `SELECT h.id, p.id AS parent_id, f.id AS follow_up_of, h.from_ai, h.to_ai,
             ${status} AS status, h.summary, h.next_prompt, h.direction_version, h.created_at,
             CASE WHEN ${stopped} THEN 1 ELSE 0 END AS unresolved, v.alert_lead,
@@ -125,11 +122,19 @@ export async function readExchanges(
          AND r.kind = 'result' AND r.published = 1
        LEFT JOIN handoff_replies v ON v.handoff_id = h.id AND v.issue_key = h.issue_key
          AND v.kind = 'review' AND v.published = 1
-      WHERE ${where.join(' AND ')}
-      ORDER BY ${options.panel ? 'unresolved DESC, ' : ''}${questionsFirst}awaiting_review DESC,
-               h.created_at DESC, h.id DESC
-      LIMIT ${limit}`
-  ).bindParams(...params).execute();
+      WHERE ${where.join(' AND ')}`;
+
+  // Jira prioritises unanswered questions. Sort the status we already
+  // computed above: repeating its correlated answer lookup in ORDER BY
+  // caused Forge SQL error 1054. Rank all matches before limiting the page.
+  const ranked = options.panel
+    ? `SELECT * FROM (${exchanges}) AS visible_rows
+         ORDER BY unresolved DESC,
+                  CASE WHEN (visible_rows.status = 'blocked' AND to_ai = 'human')
+                         OR to_ai = 'unassigned' THEN 0 ELSE 1 END,
+                  awaiting_review DESC, created_at DESC, id DESC`
+    : `${exchanges} ORDER BY awaiting_review DESC, h.created_at DESC, h.id DESC`;
+  const page = await sql.prepare<IssueRow>(`${ranked} LIMIT ${limit}`).bindParams(...params).execute();
   const ids = page.rows.map(row => Number(row.id));
   const replyIds = page.rows.flatMap(row => [row.result_id, row.review_id])
     .filter(id => id != null).map(Number);
