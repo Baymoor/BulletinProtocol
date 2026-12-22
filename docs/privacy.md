@@ -6,7 +6,7 @@
 
 **Where it is stored.** In Forge SQL at Atlassian, in a separate database for each installation. The app sends nothing to servers of its own.
 
-**Who can read it.** People who can open the project or work item in Jira. If a site admin turns on the MCP tools and you connect an AI client, that client can read and write the same content with your Jira permissions. The provider of the AI client then handles that content under its own terms.
+**Who can read it.** People who can open the project or work item in Jira. If a site admin turns on the MCP tools and you connect an AI client, that client can read and write the same content with your Jira permissions. It can also read the titles, descriptions and statuses of Jira work items and the names of attached files, and it can create Jira tasks. File contents are never sent. The provider of the AI client then handles that content under its own terms.
 
 **When it is deleted.** Atlassian keeps the data for 28 days after an admin uninstalls the app, as described in the [Forge hosted storage lifecycle](https://developer.atlassian.com/platform/forge/storage-reference/hosted-storage-data-lifecycle/). The app has no export or delete button yet.
 

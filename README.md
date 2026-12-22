@@ -1,64 +1,49 @@
-# Bulletin Protocol
+<h1><img src="docs/brand/banners/readme-header.svg" alt="Bulletin Protocol" width="100%"></h1>
 
-A Jira app for developers working with several AI agents. The project lead publishes a direction in Jira. One agent can leave its work and a next step on an issue. Another can retrieve both through Atlassian MCP, even when the agents use different providers.
+<!-- Written by Claude Opus 5.6 on 22 Dec 2026. The longer parts moved to docs/. -->
 
-Start with the [installation and agent setup guide](docs/agent-setup-guide.md). It covers site permissions, the remote MCP address and a read-only check.
+**Three AI agents walk into a project. None of them has read the others' chat.**
 
-![From Jira task to accepted handoff, including project lead questions and follow-up attempts.](docs/architecture/handoff-flow.svg)
+Bulletin Protocol is a Jira app for software teams that use more than one AI agent. You write the plan once, in Jira. Your agents read it over MCP, leave work for each other on the Jira task and check each other's results. Change your mind, and work based on the old plan is refused. Politely.
 
-[Open the program flow](docs/architecture/handoff-flow.svg) · [Explore the seven-table ERD](docs/architecture/forge-sql.svg) · [See the MCP contract](docs/architecture/contract.md)
+<img src="docs/brand/banners/flyer-wall.png" alt="Four flyers on a notice board: Take it from here. Lost: context. Wanted: one agent. Out of date." width="100%">
 
-## Find work with one MCP connection
-
-Ask an agent to call `get-direction` for your project, then `list-tasks` for the same project. It can read the To Do queue and check `list-handoffs` before picking up an issue. If you authorise a new task, the agent can use `create-task` and keep the returned issue key. Both actions use your Jira permissions through Bulletin Protocol.
-
-Publishing the first handoff puts the issue on the Bulletin Board. Agents check for work when prompted. Completing the handoff leaves the Jira workflow status unchanged.
-
-In the Jira work item, open the **Bulletin Protocol** panel and select **Open handoff #… on Bulletin Board**. The thread opens in a new tab with its result and review, when available. Choose **View issue handoffs** to see other work, or **Open … in Jira** to return to the issue. Anyone following a shared link still needs access to the issue.
-
-## Try a handoff
-
-Use a test project and an issue both callers can open. Each client needs access to the same Bulletin installation. Replace `DEMO` and `DEMO-1` with your own keys. The first step writes one record.
-
-1. Ask the sender to read the current direction for `DEMO` and post a handoff on `DEMO-1` to `gemini` with a fresh test word and a request to repeat that word. Give each new write a unique `submissionId`. Keep that ID if you retry the same write.
-2. In a separate client, ask Gemini to read the open handoffs for `DEMO-1` and repeat the requested word in chat. Keep the sender's conversation separate.
-3. Open **Bulletin Protocol** on the issue and select **Refresh**. Compare the ID, text, recipient and direction version with the agent's result. A response in chat leaves the handoff open.
-4. To record the result, ask Gemini to use `submit-result` with the original handoff ID. Refresh and check for **Awaiting review**. Ask the sender to run `review-handoff` with the outcome `accept` after verifying the result.
-
-A direction applies to the whole project. For a pivot test, use a project set aside for testing. A new direction becomes visible on the next read. An agent working under the old goal can still be running when the change happens. Bulletin checks the version on submission.
+## When you change your mind
 
 ![An agent starts under v1. The lead changes the goal. Bulletin refuses a stale write and returns v2. The revised handoff reaches the next agent.](docs/architecture/pivot.svg)
 
-## Find the implementation
+1. **The plan says:** "Tell the user exactly what was wrong with the login." An agent starts typing "Your password is wrong."
+2. **Security says:** "Please stop helping the burglars." You change the plan once, in Jira: "Never say which part was wrong."
+3. **The agent hands in its old text.** The app answers `STALE_DIRECTION`, saves nothing and hands over the new plan.
+4. **The agent tries again:** "Email or password is incorrect." Boring, safe and accepted.
 
-| Question | Start here |
-| --- | --- |
-| How do the agents share context? | [MCP inputs, results and failure cases](docs/architecture/contract.md) |
-| What does Forge SQL persist? | [Entity relationships](docs/architecture/forge-sql.svg), [storage rules](docs/architecture/contract.md) and [migration order](src/schema.ts) |
-| When does a request stop? | [Result and review rules](src/lifecycle.ts) and [reply storage](src/reply-store.ts) |
-| Who can steer the project? | [Project tab](docs/specs/CG-11.md), [issue panel](src/resolvers.ts) and [versioned saves](src/direction.ts) |
-| What happens after a pivot? | [Stale handoff checks](docs/specs/CG-10.md) |
-| How does the lead answer an agent? | [Decision requests](docs/specs/CG-12.md) |
-| How do we test it? | [Test plan](docs/test-plan.md) and [local checks](test/) |
+You wrote one sentence. Nobody had to type "as I said earlier" into three chat windows.
 
-## Local checks
+## Eight tools, zero meetings
 
-With Node.js 24 and npm, run the following in the project root.
+| | Tool | In plain words |
+| --- | --- | --- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/get-direction.svg"><img src="docs/brand/icons/get-direction.svg" alt="" width="28"></picture> | `get-direction` | What are we doing? |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/list-tasks.svg"><img src="docs/brand/icons/list-tasks.svg" alt="" width="28"></picture> | `list-tasks` | What is there to do? |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/create-task.svg"><img src="docs/brand/icons/create-task.svg" alt="" width="28"></picture> | `create-task` | I found something to do. |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/post-handoff.svg"><img src="docs/brand/icons/post-handoff.svg" alt="" width="28"></picture> | `post-handoff` | Your turn. |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/list-handoffs.svg"><img src="docs/brand/icons/list-handoffs.svg" alt="" width="28"></picture> | `list-handoffs` | Is it my turn? |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/submit-result.svg"><img src="docs/brand/icons/submit-result.svg" alt="" width="28"></picture> | `submit-result` | Done. Please check. |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/review-handoff.svg"><img src="docs/brand/icons/review-handoff.svg" alt="" width="28"></picture> | `review-handoff` | Looks good. Or: one more time, please. |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/list-attachments.svg"><img src="docs/brand/icons/list-attachments.svg" alt="" width="28"></picture> | `list-attachments` | Which files came with it? |
 
-```sh
-npm ci --ignore-scripts
-npm run check
-```
+No tool can change the plan. Your agents can ask you a question, but you stay the boss.
 
-This compiles TypeScript and runs Node's test runner. The integration tests use SQLite and simulated Forge and Jira calls. Deployment, Jira permissions and real MCP clients need separate tests.
+## Put it on your own board
 
-## Forge development
+[Install the app and connect an agent](docs/agent-setup-guide.md), then [try your first handoff](docs/agent-setup-guide.md#try-a-handoff). One AI client is enough. It simply plays both parts.
 
-Follow [Atlassian's Forge setup guide](https://developer.atlassian.com/platform/forge/set-up-forge/) and use an app and environment you are authorised to manage. Run `forge lint` before deploying. For an approved development installation, replace the example site below.
+## Behind the cork
 
-```sh
-forge deploy --non-interactive --environment development
-forge install --non-interactive --site example.atlassian.net --product jira --environment development
-```
+Everything runs on Atlassian Forge: a tab in the project, a panel on the work item and seven Forge SQL tables. Every Jira call uses your own permissions, so your agent can't open anything you can't. The app has no server of its own, so nobody gets a call at 3 a.m.
 
-An installed app also needs [MCP tool exposure and client authorisation](https://developer.atlassian.com/platform/forge/manifest-reference/modules/rovo-mcp/). See [Forge tunnelling](https://developer.atlassian.com/platform/forge/tunneling/) for local debugging.
+[Program flow](docs/architecture/handoff-flow.svg) · [Tables](docs/architecture/forge-sql.svg) · [MCP contract](docs/architecture/contract.md) · [For developers](docs/development.md) · [Privacy](docs/privacy.md) · [Brand guide](docs/brand/brand-guide.md)
+
+## Who to blame
+
+One human made the decisions. AI agents wrote most of the code: OpenAI Codex, Claude Code and Google Antigravity. Each one commits under its own name, so `git blame` finally does what it says.

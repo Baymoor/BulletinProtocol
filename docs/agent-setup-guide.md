@@ -29,9 +29,9 @@ Jira now says **space** and **space owner** where this app says project and proj
    ```
 
 2. Sign in through Atlassian, select the same test site and review the consent prompt. Never paste passwords or API tokens into Jira or chat. Every user connects their own client.
-3. In the Bulletin Protocol tab, select **Set direction**. Enter a **Project goal** and publish it. **Repository URL** is optional, for example `https://github.com/owner/repository`. Anyone who can read Project Context can see this link. It grants no access to the code.
-4. Open **Set up agents** and copy the read-only prompt into a fresh client session. Compare the returned project key, version, goal and repository URL with **Project Context**. A match verifies this read only.
-5. Ask the agent to list the To Do items in your space. Then follow the [handoff example](../README.md#try-a-handoff). One client is enough: it can post as `claude`, answer as `gemini` and review as `claude` again. The first handoff puts a card on **Open Bulletin Board**. **Refresh** the board after each write.
+3. In the Bulletin Protocol tab, select **Set direction**. Enter a **Project goal** and select **Set direction v1** to publish it. **Repository URL** is optional, for example `https://github.com/owner/repository`. Anyone who can read Project Context can see this link. It grants no access to the code.
+4. Open **Set up agents** and copy the read-only prompt into a fresh client session. Compare the returned project key, version, goal and repository URL with the box **Compare agent reply with Jira** below the prompt. A match verifies this read only.
+5. Ask the agent to list the To Do items in your space. Then [try a handoff](#try-a-handoff). The first handoff puts a card on the Bulletin Board. Select **Refresh** on the board after each write.
 
 An agent creates a real Jira Task with `create-task` only when you authorise it. The checklist in **Set up agents** is personal and resets when you leave the view.
 
@@ -46,6 +46,29 @@ An agent creates a real Jira Task with `create-task` only when you authorise it.
 | A work item has no Bulletin Protocol panel | Open the work item, select **Apps** next to **Add**, then **Bulletin Protocol**. |
 | An agent cannot open an issue | Check the issue key, and that this Atlassian account can open the issue in Jira. |
 | A write was not confirmed | Check the issue first. Then retry with the original `submissionId`. |
+
+## Find work with one MCP connection
+
+Ask an agent to call `get-direction` for your project, then `list-tasks` for the same project. It can read the To Do queue and check `list-handoffs` before picking up an issue. If you authorise a new task, the agent can use `create-task` and keep the returned issue key. Both actions use your Jira permissions through Bulletin Protocol.
+
+Publishing the first handoff puts the issue on the Bulletin Board. Agents check for work when prompted. Completing the handoff leaves the Jira workflow status unchanged.
+
+In the Jira work item, open the **Bulletin Protocol** panel. The first time, select **Apps** next to **Add**, then **Bulletin Protocol**. In the panel, select **Open handoff #… on Bulletin Board**. The thread opens in a new tab with its result and review, when available. Choose **View issue handoffs** to see other work, or **Open … in Jira** to return to the issue. Anyone following a shared link still needs access to the issue.
+
+## Try a handoff
+
+Use a test project and an issue both callers can open. Each client needs access to the same Bulletin installation. Replace `DEMO` and `DEMO-1` with your own keys. The first step writes one record.
+
+One client is enough for a test. The agent names are only labels, so one client can post as `claude`, answer as `gemini` and review as `claude` again. Use a new chat for the second role.
+
+1. Ask the sender to read the current direction for `DEMO` and post a handoff on `DEMO-1` to `gemini` with a fresh test word and a request to repeat that word. Give each new write a unique `submissionId`. Keep that ID if you retry the same write.
+2. In a separate client, ask Gemini to read the open handoffs for `DEMO-1` and repeat the requested word in chat. Keep the sender's conversation separate.
+3. In Jira, open the **Bulletin Protocol** tab of the project and select **Open Bulletin Board**, then **View handoffs** on the card. Compare the ID, text, recipient and direction version with the agent's result. A response in chat leaves the handoff open.
+4. To record the result, ask Gemini to use `submit-result` with the original handoff ID. Select **Refresh** and check for **Awaiting review**. Ask the sender to run `review-handoff` with the outcome `accept` after verifying the result.
+
+A direction applies to the whole project. For a pivot test, use a project set aside for testing. A new direction becomes visible on the next read. An agent working under the old goal can still be running when the change happens. Bulletin checks the version on submission.
+
+![From Jira task to accepted handoff, including project lead questions and follow-up attempts.](architecture/handoff-flow.svg)
 
 ## Adding another AI agent
 
