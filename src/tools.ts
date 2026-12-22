@@ -1,7 +1,7 @@
 // Forge invokes each action with model-supplied inputs and an invocation
 // context. Treat every input as untrusted, including the agent labels.
 import { sql, type UpdateQueryResponse } from '@forge/sql';
-import { AccessDenied, isProjectLead, ISSUE_KEY, PROJECT_KEY, requireIssue, requireProject } from './access';
+import { AccessDenied, isProjectLead, ISSUE_KEY, needsConsent, PROJECT_KEY, requireIssue, requireProject } from './access';
 import type { Direction } from './contracts';
 import { pendingDecisions } from './decision-impact';
 import { activeDirection } from './direction';
@@ -81,6 +81,7 @@ const tool = <Result>(name: string, handler: (input: Input, accountId: string) =
       if (error instanceof AccessDenied) {
         return fail('ACCESS_DENIED', 'Check your Jira access and the app connection.');
       }
+      if (needsConsent(error)) throw error;
       // Avoid recording issue details, query parameters or credentials in logs.
       logOperationFailure(name, 'tool', error);
       if (error instanceof Error && /doesn't exist|does not exist|no such (table|column)|unknown column/i.test(error.message)) {

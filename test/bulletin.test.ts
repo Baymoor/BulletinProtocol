@@ -44,8 +44,13 @@ let taskCreates: Array<{ fields: Record<string, unknown> }>;
 let loseCreateResponse: boolean;
 let createStatus: number;
 let taskAvailable: boolean;
+let consentMissing: boolean;
+
+// Use Forge's own error class, so a new name in a later version fails here.
+const { NeedsAuthenticationError }: typeof import('@forge/api/out/api/errors') = require('@forge/api/out/api/errors');
 
 async function requestJira(path: string, options?: { method?: string; body?: string }) {
+  if (consentMissing) throw new NeedsAuthenticationError('Authentication Required', 'atlassian-token-service-key');
   if (path === '/rest/api/3/search/jql' && options?.method === 'POST') {
     taskSearches.push(JSON.parse(options.body ?? '{}'));
     const key = movedKey ?? issue.issueKey;
@@ -207,6 +212,7 @@ beforeEach(() => {
   loseCreateResponse = false;
   createStatus = 201;
   taskAvailable = true;
+  consentMissing = false;
   bulkBatches = [];
   failBatch = undefined;
   movedKey = undefined;
@@ -707,6 +713,17 @@ for (const status of [401, 403, 404, 503]) {
     assert.equal(statements, 0);
   });
 }
+
+test('N2: a new user gets Forge\'s own consent question from every first read', async () => {
+  // Forge can only ask the user to allow access when this error reaches it.
+  consentMissing = true;
+  const consent = { name: 'NEEDS_AUTHENTICATION_ERR' };
+  await assert.rejects(async () => onProject('getProjectData'), consent, 'Project page');
+  await assert.rejects(async () => panel(), consent, 'Issue panel');
+  await assert.rejects(getDirection({ projectKey: 'CG' }, actor), consent, 'MCP project read');
+  await assert.rejects(listHandoffs(issue, actor), consent, 'MCP issue read');
+  assert.equal(statements, 0);
+});
 
 test('N2: reject a moved Jira issue and mismatched panel project before SQL', async () => {
   canonicalKey = 'ZZ-1';

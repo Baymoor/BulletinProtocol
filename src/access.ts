@@ -6,6 +6,11 @@ export const PROJECT_KEY = /^[A-Z][A-Z0-9_]{1,31}$/;
 
 export class AccessDenied extends Error {}
 
+// Forge asks a new user to allow access when it receives this error. If we
+// catch it and show our own message, that user is never asked. Pass it on.
+export const needsConsent = (error: unknown) =>
+  error instanceof Error && error.name === 'NEEDS_AUTHENTICATION_ERR';
+
 interface JiraAttachment {
   id: string;
   filename: string;

@@ -1,7 +1,7 @@
 // Only Forge supplies the project and actor. The board may select a Jira
 // issue, but the shared issue service verifies its project and permissions.
 import { makeResolver, type Request } from '@forge/resolver';
-import { requireProject } from './access';
+import { needsConsent, requireProject } from './access';
 import { activeDirection, changeDirection, readDirection } from './direction';
 import { getBoard } from './board';
 import { answerIssueQuestion, changeIssueImpact, loadIssue } from './issue-data';
@@ -28,6 +28,7 @@ async function getProjectData({ context, payload }: Request<{ earlierVersion?: n
     }
     return { ready: true, projectKey: key, direction, earlier, canSteer: project.lead?.accountId === accountId };
   } catch (error) {
+    if (needsConsent(error)) throw error;
     console.error('getProjectData failed:', error instanceof Error ? error.name : 'Unknown error');
     return { ready: false };
   }

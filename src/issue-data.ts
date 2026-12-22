@@ -2,7 +2,7 @@ import { readExchanges } from './exchange-read';
 import { overrideDecisionImpact, pendingDecisions } from './decision-impact';
 import { logOperationFailure } from './operation-error';
 import { recordDecision } from './tools';
-import { ISSUE_KEY, PROJECT_KEY, isProjectLead, requireIssue } from './access';
+import { ISSUE_KEY, PROJECT_KEY, isProjectLead, needsConsent, requireIssue } from './access';
 import { activeDirection } from './direction';
 import type {
   DecisionInput, DecisionResult, ImpactInput, ImpactResult, PanelData,
@@ -92,6 +92,7 @@ export async function loadIssue(caller: IssueCaller, handoffId?: number): Promis
       })),
     };
   } catch (error) {
+    if (needsConsent(error)) throw error;
     logOperationFailure('getPanelData', stage, error);
     return { ready: false };
   }
