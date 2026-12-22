@@ -26,7 +26,9 @@ async function getPanelData(request: Request) {
   }
   try {
     const { appAri, environmentAri } = getAppContext();
-    const page = `/jira/${type}/projects/${caller.projectKey}/apps/${appAri.appId}/${environmentAri.environmentId}`;
+    // Jira's web addresses use another word for two of the project types.
+    const section = type === 'business' ? 'core' : type === 'service_desk' ? 'servicedesk' : type;
+    const page = `/jira/${section}/projects/${caller.projectKey}/apps/${appAri.appId}/${environmentAri.environmentId}`;
     for (const handoff of data.handoffs) {
       handoff.boardUrl = `${page}?bpIssue=${caller.issueKey}&bpHandoff=${handoff.id}`;
     }

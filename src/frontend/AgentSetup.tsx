@@ -272,7 +272,7 @@ function AgentSetup({ projectKey, direction, canSteer }: AgentSetupProps) {
           onToggle={toggleStep}
         >
           <Text>
-            Ask your site admin to enable Bulletin Protocol tools under Connected apps. Add the remote MCP server below in your AI client and sign in to this Jira site with your own Atlassian account.
+            A site admin turns on the tools once in Atlassian Administration: Apps, Sites, this site, Connected apps, Bulletin Protocol, then Tools at the bottom of Details. After that, add the remote MCP server below in your AI client and sign in with the Atlassian account you use in Jira.
           </Text>
           <Label labelFor="agent-setup-url">Bulletin Protocol server URL</Label>
           <TextArea id="agent-setup-url" name="agentSetupUrl" testId="agent-setup-url" isReadOnly

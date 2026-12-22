@@ -725,6 +725,25 @@ test('N2: a new user gets Forge\'s own consent question from every first read', 
   assert.equal(statements, 0);
 });
 
+test('N2: every tool that needs the database says when setup has not finished', async t => {
+  // This is how Forge SQL reports a missing table (1146) or column (1054).
+  t.mock.method(console, 'error', () => {});
+  for (const errno of [1146, 1054]) {
+    beforeStatement = () => {
+      throw Object.assign(new Error('Unknown SQL execution error'), {
+        name: 'ForgeSQLError', code: 'SQL_EXECUTION_ERROR', context: { debug: { errno } },
+      });
+    };
+    const answers = await Promise.all([
+      getDirection({ projectKey: 'CG' }, actor), createTask(taskDraft, actor),
+      listHandoffs(issue, actor), postHandoff(handoff, actor), submitResult(resultFor(1), actor),
+      reviewHandoff(reviewFor(1), actor), listAttachments(issue, actor),
+    ]);
+    assert.deepEqual(answers.map(answer => !answer.ok && answer.error), Array(7).fill('NOT_READY'));
+  }
+  assert.deepEqual(taskCreates, [], 'No Jira task before the app can remember it');
+});
+
 test('N2: reject a moved Jira issue and mismatched panel project before SQL', async () => {
   canonicalKey = 'ZZ-1';
   const moved = await listHandoffs(issue, actor);
@@ -1458,6 +1477,18 @@ test('Board links: follow an old Jira handoff to its own result and review, then
     await board.click('board-context');
     assert.equal(board.shown('open-board').length, 1);
   } finally { await board.close(); }
+});
+
+test('Board links: business and service projects get the address that Jira uses for them', async () => {
+  assert.ok((await postHandoff(handoff, actor)).ok);
+  for (const [type, section] of [['software', 'software'], ['business', 'core'], ['service_desk', 'servicedesk']]) {
+    const data = await handler({
+      call: { functionKey: 'getPanelData' },
+      context: { extension: { issue: { key: 'CG-8' }, project: { key: 'CG', type } } },
+    }, actor) as import('../src/contracts').PanelData;
+    assert.ok(data.ready);
+    assert.ok(data.handoffs[0].boardUrl?.startsWith(`/jira/${section}/projects/CG/apps/`), type);
+  }
 });
 
 test('Board links: a hidden, unpublished, mismatched or invalid target cannot reveal a handoff', async () => {

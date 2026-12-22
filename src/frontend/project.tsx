@@ -55,7 +55,7 @@ function ProjectPage() {
   if (!data.ready) {
     return (
       <SectionMessage appearance="warning" title="Project direction unavailable">
-        <Text>Check your Jira access and try again.</Text>
+        <Text>Just installed? Setup can take a few minutes. Wait, then try again. Otherwise check your Jira access.</Text>
         <Button isDisabled={refreshing} onClick={() => load()}>Try again</Button>
       </SectionMessage>
     );

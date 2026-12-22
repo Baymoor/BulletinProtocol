@@ -151,7 +151,7 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
         {card && <Button onClick={card.onClose}>Back to board</Button>}
         <Text>{handoffId
           ? 'This handoff is unavailable. Check the link or your Jira access.'
-          : 'Unable to load this issue. Check your Jira access and app connection.'}</Text>
+          : 'Unable to load this issue. Just installed? Setup can take a few minutes. Wait, then try again. Otherwise check your Jira access.'}</Text>
         <Button isDisabled={refreshing} onClick={refresh}>Try again</Button>
       </SectionMessage>
     );

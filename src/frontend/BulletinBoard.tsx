@@ -95,7 +95,7 @@ export default function BulletinBoard({ onClose, initialLink }: { onClose: () =>
       </Inline>
       {!data ? <Text>Loading work items…</Text> : !data.ready ? (
         <SectionMessage appearance="warning" title="Bulletin Board unavailable">
-          <Text>Check your Jira access and refresh the board.</Text>
+          <Text>Just installed? Setup can take a few minutes. Wait, then refresh. Otherwise check your Jira access.</Text>
         </SectionMessage>
       ) : (
         <Stack space="space.150">

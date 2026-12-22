@@ -9,7 +9,7 @@ import { createJiraTask, listJiraTasks } from './jira-tasks';
 import { decisionHint, type PendingDecision } from './impact-rules';
 import { projectContext } from './project-context';
 import { MAX_HANDOFFS, readExchanges } from './exchange-read';
-import { logOperationFailure } from './operation-error';
+import { isDatabaseNotReady, logOperationFailure } from './operation-error';
 import { saveRequest } from './handoff-store';
 import { parseReferenceUrlsInput } from './references';
 import { prepareSubmission } from './submission';
@@ -84,7 +84,7 @@ const tool = <Result>(name: string, handler: (input: Input, accountId: string) =
       if (needsConsent(error)) throw error;
       // Avoid recording issue details, query parameters or credentials in logs.
       logOperationFailure(name, 'tool', error);
-      if (error instanceof Error && /doesn't exist|does not exist|no such (table|column)|unknown column/i.test(error.message)) {
+      if (isDatabaseNotReady(error)) {
         return fail('NOT_READY', 'The database is still being set up. Try again in a minute.');
       }
       return fail('INTERNAL_ERROR', 'The request failed. Check app consent and try again.');
