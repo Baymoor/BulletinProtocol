@@ -1,6 +1,6 @@
 # Bulletin Protocol · Data and MCP interface
 
-The [manifest](../../manifest.yml) registers six tools. [tools.ts](../../src/tools.ts) handles their inputs and results. The [Jira project page](../../src/project.ts) and [issue panel](../../src/resolvers.ts) are separate UI Kit entry points. Both share the [direction rules](../../src/direction.ts). Only a Jira project lead can publish a direction.
+The [manifest](../../manifest.yml) registers eight tools. [tools.ts](../../src/tools.ts) handles their inputs and results. The [Jira project page](../../src/project.ts) and [issue panel](../../src/resolvers.ts) are separate UI Kit entry points. Both share the [direction rules](../../src/direction.ts). Only a Jira project lead can publish a direction.
 
 ## Start with the issue · original schema through v003
 
@@ -72,13 +72,21 @@ The [additional migration](../../src/impact-schema.ts) creates the table. [The r
 
 `list-handoffs` adds three fields. `pending_decisions` lists up to 50 waiting questions of the whole issue, newest first and independent of the filters, each with `handoff_id`, `blocks_all`, `overridden` and `reason_given`. `decision_hint` is one sentence that says whether to pause other work on the issue, or null when no question waits. Each listed handoff has `decision_impact` with the same three values, or null when it is not a waiting question. `overridden` is true when the lead's choice differs from what the agent wrote, so read these fields instead of the marker in the text.
 
+## Task creation · v018
+
+| Table | Use | Fields |
+| --- | --- | --- |
+| `task_receipts` | [One reservation per caller, project and submission](../../src/task-schema.ts) | `request_key`, `fingerprint`, `issue_key` |
+
 ## Tool reference
 
-All six actions require a signed-in caller. The server takes the account from Forge. Sender and recipient labels are supplied by the client. A recipient filter routes pending reviews back to the sender. Anyone with the appropriate Jira issue access can read the handoff.
+All eight actions require a signed-in caller. The server takes the account from Forge. Sender and recipient labels are supplied by the client. A recipient filter routes pending reviews back to the sender. Anyone with the appropriate Jira issue access can read the handoff.
 
 | Tool | Required input | Optional input | Successful result |
 | --- | --- | --- | --- |
 | `get-direction` | `projectKey` | None | `project_key`, `direction`, `project_context` and `hint` |
+| `list-tasks` | `projectKey` | `status`, `limit`, `nextPageToken` | `project_key`, `tasks` with Jira keys, titles, types, descriptions and statuses, `next_page_token` |
+| `create-task` | `projectKey`, `summary`, `directionVersion`, `submissionId` | `description` | `issue_key`, `replayed` |
 | `post-handoff` | `issueKey`, `fromAi`, `toAi`, `summary`, `nextPrompt`, `directionVersion`, `submissionId` | `status`, `referenceUrls`, `attachmentIds` | `handoff_id`, `issue_key`, `from_ai`, `to_ai`, `status`, `direction_version`, `references_linked`, `attachments_linked` |
 | `submit-result` | `issueKey`, `handoffId`, `fromAi`, `summary`, `directionVersion`, `submissionId` | `referenceUrls` | `reply_id`, `handoff_id`, `closed` is false |
 | `review-handoff` | `issueKey`, `handoffId`, `fromAi`, `summary`, `directionVersion`, `submissionId`, `outcome` | `referenceUrls`, `stillNeeded`, `availableAgents` | `reply_id`, `closed`, `alert_lead`, `unresolved`, `next_handoff_id`, `assigned_to` |
@@ -86,6 +94,12 @@ All six actions require a signed-in caller. The server takes the account from Fo
 | `list-attachments` | `issueKey` | None | `issue_key`, `attachments` with metadata and linked handoff IDs, plus a note |
 
 Results have an `ok` boolean. Read `direction.version` before starting work and use that value on submission. A direction also carries `goal`, `constraints`, `agent_instructions`, `project_success`, `taste`, `pivot_reason` and `since`. The issue list includes the message, its original direction version, reply relationship, pre-pivot flag, timestamp and attachment metadata.
+
+**Jira tasks.** [The task handlers](../../src/jira-tasks.ts) use Jira as the authenticated caller. Search covers all visible work types in one project. Status categories are `to_do` (default), `in_progress`, `done` and `all`. Request 1–25 items per page, default 10. Descriptions are plain text with a truncation flag after 4,000 characters. Search can lag behind creation. Use the returned key directly.
+
+Creation requires Jira's Create Issues permission and a Task work type. It accepts a one-line title of up to 255 characters and optional plain text up to 4,000 characters. Jira chooses the initial status. The tool checks the direction before sending the request. If the project requires additional fields, finish in Jira.
+
+Migration v018 adds `task_receipts`. The primary key is a digest of caller, project and submission ID. A fingerprint protects against reusing the ID for different input. A successful response saves the issue key. A missing key after a timeout means creation is uncertain. Check Jira before doing anything else. A second call with the same ID cannot issue another create while that reservation remains.
 
 **Limits.** Agent labels are `claude`, `gemini` and `chatgpt`. Send an open request to an agent or a blocked question to `human`. The project lead can answer in the Jira issue panel or on the board. The summary accepts 2,000 characters and the next step 4,000. Both are required after trimming. Pass attachment IDs as comma-separated digits. Lists default to open, accept blocked, done or all, and return 10 entries by default. The server bounds the limit to 1–25.
 

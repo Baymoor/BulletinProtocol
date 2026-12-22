@@ -27,7 +27,47 @@ const handoff = {
 let bulkBatches: string[][];
 let failBatch: number | undefined;
 let movedKey: string | undefined;
+
+// Keep a record of Jira calls separately from the SQL receipts. A tool can
+// return an error after Jira has already created a real task.
+const taskDraft = {
+  projectKey: 'CG', summary: 'Check the release notes', description: 'Verify the examples.',
+  directionVersion: 0, submissionId: 'draft-1',
+};
+const taskDocument = {
+  type: 'doc', version: 1,
+  content: [{ type: 'paragraph', content: [{ type: 'text', text: taskDraft.description }] }],
+};
+let taskSearches: Array<{ jql: string; fields: string[]; maxResults: number; nextPageToken?: string }>;
+let taskCreates: Array<{ fields: Record<string, unknown> }>;
+let loseCreateResponse: boolean;
+let createStatus: number;
+let taskAvailable: boolean;
+
 async function requestJira(path: string, options?: { method?: string; body?: string }) {
+  if (path === '/rest/api/3/search/jql' && options?.method === 'POST') {
+    taskSearches.push(JSON.parse(options.body ?? '{}'));
+    const key = movedKey ?? issue.issueKey;
+    return Response.json({
+      issues: key === deniedIssue ? [] : [{
+        key, fields: {
+          project: { key: key.split('-')[0] }, issuetype: { name: 'Task' }, status: { name: 'To Do' },
+          summary: taskDraft.summary, description: taskDocument,
+        },
+      }],
+      nextPageToken: 'next-page',
+    });
+  }
+  if (path === '/rest/api/3/issue/createmeta/CG/issuetypes?maxResults=200') {
+    const issueTypes = [{ id: '60', name: 'Bug', subtask: false }];
+    if (taskAvailable) issueTypes.push({ id: '76', name: 'Task', subtask: false });
+    return Response.json({ issueTypes, total: issueTypes.length });
+  }
+  if (path === '/rest/api/3/issue' && options?.method === 'POST') {
+    taskCreates.push(JSON.parse(options.body ?? '{}'));
+    if (loseCreateResponse) throw new Error('Simulated network loss after Jira accepted the task');
+    return Response.json(createStatus === 201 ? { id: '105', key: issue.issueKey } : {}, { status: createStatus });
+  }
   if (path === '/rest/api/3/issue/bulkfetch') {
     assert.equal(options?.method, 'POST');
     const body = JSON.parse(options?.body ?? '{}');
@@ -118,7 +158,9 @@ mock.module('@forge/bridge', { exports: { makeInvoke: () => invoke } });
 
 require('../src/schema');
 const { storeReferences }: typeof import('../src/handoff-store') = require('../src/handoff-store');
-const { getDirection, listHandoffs, postHandoff: postRequest, submitResult, reviewHandoff, listAttachments }: typeof import('../src/tools') = require('../src/tools');
+const {
+  getDirection, listTasks, createTask, listHandoffs, postHandoff: postRequest, submitResult, reviewHandoff, listAttachments,
+}: typeof import('../src/tools') = require('../src/tools');
 const { handler }: typeof import('../src/resolvers') = require('../src/resolvers');
 const { handler: projectHandler }: typeof import('../src/project') = require('../src/project');
 require('../src/frontend/project');
@@ -140,6 +182,11 @@ const reviewFor = (handoffId: number) => ({
 });
 
 beforeEach(() => {
+  taskSearches = [];
+  taskCreates = [];
+  loseCreateResponse = false;
+  createStatus = 201;
+  taskAvailable = true;
   bulkBatches = [];
   failBatch = undefined;
   movedKey = undefined;
@@ -194,7 +241,7 @@ const candidatePanel = async () => {
 
 test('Upgrade: run the additive migrations over populated v003 tables without hiding older history', async () => {
   assert.deepEqual(migrations.map(step => step.name.slice(0, 4)),
-    Array.from({ length: 17 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
+    Array.from({ length: 18 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
   database.close();
   database = new DatabaseSync(':memory:');
   applyMigrations(0, 3);
@@ -207,6 +254,128 @@ test('Upgrade: run the additive migrations over populated v003 tables without hi
   assert.ok(old.ok);
   assert.deepEqual(old.handoffs.map(message => message.summary), ['Another', 'Original']);
   assert.deepEqual((await candidatePanel()).map(row => row.referenceUrls), [[], []]);
+});
+
+test('Tasks: a caller discovers To Do work and can page through Jira without a handoff', async () => {
+  const first = await listTasks({ projectKey: 'CG', limit: 3 }, actor);
+  assert.ok(first.ok);
+  assert.equal(first.project_key, 'CG');
+  assert.equal(first.next_page_token, 'next-page');
+  assert.equal(first.tasks.length, 1);
+  const task = first.tasks[0];
+  assert.equal(task.issue_key, issue.issueKey);
+  assert.equal(task.summary, taskDraft.summary);
+  assert.equal(task.description, taskDraft.description);
+  assert.equal(task.issue_type, 'Task');
+  assert.equal(task.status, 'To Do');
+  const query = taskSearches[0];
+  assert.match(query.jql, /project\s*=\s*["']?CG\b/i);
+  assert.match(query.jql, /statusCategory\s*=\s*["']?(To Do|2)\b/i);
+  assert.equal(query.maxResults, 3);
+  assert.deepEqual([...query.fields].sort(), ['description', 'issuetype', 'project', 'status', 'summary']);
+  deniedIssue = issue.issueKey;
+  const next = await listTasks({ projectKey: 'CG', nextPageToken: first.next_page_token }, actor);
+  assert.ok(next.ok && next.tasks.length === 0);
+  assert.equal(taskSearches[1].nextPageToken, 'next-page');
+  assert.deepEqual(storedHandoffs(), []);
+});
+
+test('Tasks: caller input cannot expand the search or leak an issue from another project', async () => {
+  for (const change of [{ projectKey: 'CG OR project=OTHER' }, { status: 'done OR 1=1' }, { limit: 26 }]) {
+    const result = await listTasks({ projectKey: 'CG', ...change }, actor);
+    assert.ok(!result.ok && result.error === 'INVALID_INPUT');
+  }
+  assert.equal(taskSearches.length, 0);
+  movedKey = 'OTHER-1';
+  const result = await listTasks({ projectKey: 'CG', status: 'all' }, actor);
+  assert.ok(!result.ok || result.tasks.length === 0);
+  assert.doesNotMatch(JSON.stringify(result), /OTHER-1|Check the release notes/);
+});
+
+test('Tasks: neither tool can bypass Jira project access with a supplied account ID', async () => {
+  jiraStatus = 403;
+  for (const caller of [{}, actor]) {
+    const forged = { ...taskDraft, accountId: 'alice' };
+    const listing = await listTasks({ projectKey: 'CG', accountId: 'alice' }, caller);
+    const creation = await createTask(forged, caller);
+    assert.ok(!listing.ok && listing.error === 'ACCESS_DENIED');
+    assert.ok(!creation.ok && creation.error === 'ACCESS_DENIED');
+  }
+  assert.equal(taskSearches.length + taskCreates.length + statements, 0);
+});
+
+test('Tasks: invalid, stale or unavailable Task requests cannot create a Jira issue', async () => {
+  for (const change of [{ summary: '   ' }, { submissionId: 'bad id' }, { directionVersion: -1 }]) {
+    const result = await createTask({ ...taskDraft, ...change }, actor);
+    assert.ok(!result.ok && result.error === 'INVALID_INPUT');
+  }
+  setDirection(1);
+  const stale = await createTask(taskDraft, actor);
+  assert.ok(!stale.ok && stale.error === 'STALE_DIRECTION');
+  taskAvailable = false;
+  const unavailable = await createTask({ ...taskDraft, directionVersion: 1, submissionId: 'draft-2' }, actor);
+  assert.equal(unavailable.ok, false);
+  assert.equal(taskCreates.length, 0);
+});
+
+test('Tasks: use the project Task ID and Jira document format, then replay only with issue access', async () => {
+  const result = await createTask(taskDraft, actor);
+  assert.ok(result.ok && result.issue_key === issue.issueKey);
+  assert.deepEqual(taskCreates[0].fields, {
+    project: { key: 'CG' }, issuetype: { id: '76' }, summary: taskDraft.summary, description: taskDocument,
+  });
+  const replay = await createTask(taskDraft, actor);
+  assert.ok(replay.ok && replay.issue_key === result.issue_key);
+  const conflict = await createTask({ ...taskDraft, summary: 'Different work' }, actor);
+  assert.ok(!conflict.ok && conflict.error === 'SUBMISSION_CONFLICT');
+  deniedIssue = issue.issueKey;
+  const denied = await createTask(taskDraft, actor);
+  assert.ok(!denied.ok && denied.error === 'ACCESS_DENIED');
+  assert.equal(taskCreates.length, 1);
+  assert.deepEqual(storedHandoffs(), []);
+});
+
+test('Tasks: a new issue reaches the board on its first handoff and completes after review', async () => {
+  const created = await createTask(taskDraft, actor);
+  assert.ok(created.ok);
+  assert.deepEqual(await boardCards(), []);
+  const sent = await postHandoff({
+    ...handoff, issueKey: created.issue_key, summary: taskDraft.summary, nextPrompt: taskDraft.description,
+  }, actor);
+  assert.ok(sent.ok);
+  const incoming = await listHandoffs({ issueKey: created.issue_key, toAi: 'gemini' }, colleague);
+  assert.ok(incoming.ok && incoming.handoffs[0].id === sent.handoff_id);
+  assert.ok((await submitResult(resultFor(sent.handoff_id), colleague)).ok);
+  assert.equal((await boardCards())[0].lane, 'progress');
+  assert.ok((await reviewHandoff(reviewFor(sent.handoff_id), actor)).ok);
+  const [card] = await boardCards();
+  assert.equal(card.issueKey, created.issue_key);
+  assert.equal(card.lane, 'completed');
+  assert.equal(taskCreates.length, 1);
+});
+
+test('Tasks: two simultaneous submissions send only one create request to Jira', async () => {
+  const results = await Promise.all([createTask(taskDraft, actor), createTask(taskDraft, actor)]);
+  assert.ok(results.some(result => result.ok && result.issue_key === issue.issueKey));
+  assert.equal(taskCreates.length, 1);
+});
+
+test('Tasks: a definite Jira refusal releases the reservation for a retry with restored access', async () => {
+  createStatus = 403;
+  const denied = await createTask(taskDraft, actor);
+  assert.ok(!denied.ok && denied.error === 'ACCESS_DENIED');
+  createStatus = 201;
+  assert.ok((await createTask(taskDraft, actor)).ok);
+  assert.equal(taskCreates.length, 2);
+});
+
+test('Tasks: losing the Jira response cannot cause another POST on retry', async () => {
+  loseCreateResponse = true;
+  assert.equal((await createTask(taskDraft, actor)).ok, false);
+  loseCreateResponse = false;
+  const retry = await createTask(taskDraft, actor);
+  assert.equal(retry.ok, false);
+  assert.equal(taskCreates.length, 1);
 });
 
 test('CG-8: keep the previously deployed numeric page sizes in panel and MCP queries', async () => {
