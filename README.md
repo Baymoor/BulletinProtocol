@@ -46,21 +46,23 @@ Everything runs on Atlassian Forge: a tab in the project, a panel on the work it
 
 ## AI declaration
 
-**I steer, AI agents type.** AI wrote nearly all of the code, tests and documentation here, and I read samples of it, not every line. The problem, the big decisions and the final yes are mine. We worked the way the app works:
+**I steer, AI agents type.** AI wrote nearly all of the code, tests and documentation. The problem, the big decisions, the final yes and the responsibility are mine. We worked the way the app works:
 
-| | Who | What happened |
+| | Step | What happened |
 | --- | --- | --- |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/signal-direction.svg"><img src="docs/brand/icons/signal-direction.svg" alt="" width="36"></picture> | **I set the direction** | The problem is one I have every day. I came up with the name and wrote the six user stories. Gemini helped me shape the idea and Claude checked the facts. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/signal-question.svg"><img src="docs/brand/icons/signal-question.svg" alt="" width="36"></picture> | **They asked, I chose** | They laid out the options and what each one costs. I made more than 30 design decisions that way. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/signal-handoff.svg"><img src="docs/brand/icons/signal-handoff.svg" alt="" width="36"></picture> | **They built** | Codex, Claude Code and Antigravity worked on separate branches. Codex and Claude checked each other's code. Claude also drew the brand kit and wrote this README, jokes included. |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/signal-returned.svg"><img src="docs/brand/icons/signal-returned.svg" alt="" width="36"></picture> | **I tested and sent it back** | I couldn't find the app in Jira, so it got its own tab. A finished handoff wouldn't open, so that was fixed ([#5](https://github.com/Baymoor/BulletinProtocol/pull/5)). The plan hid the conversation, so now it starts folded ([#7](https://github.com/Baymoor/BulletinProtocol/pull/7)). |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/signal-direction.svg"><img src="docs/brand/icons/signal-direction.svg" alt="" width="36"></picture> | **I set the direction** | I chose the problem, came up with the name and wrote the six user stories. Gemini helped shape the idea, Claude checked the facts. |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/signal-question.svg"><img src="docs/brand/icons/signal-question.svg" alt="" width="36"></picture> | **They asked, I chose** | They laid out options with pros and cons. I made more than 30 design decisions. |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/signal-handoff.svg"><img src="docs/brand/icons/signal-handoff.svg" alt="" width="36"></picture> | **They built** | Codex, Claude Code and Antigravity worked on separate branches. Codex and Claude checked each other's code. Claude also made the brand kit and this README, jokes included. |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/icons/on-dark/signal-returned.svg"><img src="docs/brand/icons/signal-returned.svg" alt="" width="36"></picture> | **I tested and sent it back** | I couldn't find the app in Jira, so it got its own tab. A finished handoff wouldn't open (fixed in [#5](https://github.com/Baymoor/BulletinProtocol/pull/5)). The plan hid the conversation (folded away in [#7](https://github.com/Baymoor/BulletinProtocol/pull/7)). |
 
-**My fingerprints:** after four failed attempts, a human decides. A **Taste** field holds what only a person can judge. One MCP connection covers both tasks and handoffs. A review never overwrites the result it judges.
+**How it was checked:** more than 400 tests run on every push. I tried the app in Jira myself and read samples of the code, not every line.
+
+**My decisions in the app:** after four failed attempts, a human takes over. A **Taste** field holds what only a person can judge. One MCP connection covers tasks and handoffs.
 
 **Claude's best idea:** refuse work that is based on an old plan. I kept it.
 
-**In Git:** my rule is that every agent signs its own work, so `git blame` points at the right robot. The first commits, the merges and [#9](https://github.com/Baymoor/BulletinProtocol/pull/9) carry my name, but Claude, Codex and Atlassian's template did most of that work.
+**My rule for Git:** every agent signs its own work, so `git blame` points at the right robot. The first commits, the merges and [#9](https://github.com/Baymoor/BulletinProtocol/pull/9) carry my name, but Claude, Codex and Atlassian's template did most of that work.
 
-**Tools:** OpenAI Codex (Astra 6.3 and GPT-6), Claude (Fable 5.2 and Opus 5.6), Google Antigravity and the Gemini app (Gemini 4 Neon), and Nano Banana 3 for one early picture.
+**Tools:** OpenAI Codex (Astra 6.3 and GPT-6), Claude (Fable 5.2 and Opus 5.6), Google Antigravity and the Gemini app (Gemini 4 Neon), and Nano Banana 3 for [one early picture](docs/domain/domain-overview.png).
 
-I used to be the copy-paste middleware between my AI agents. This app is my resignation letter.
+I used to be the postman between my AI agents. This app is my resignation letter.
