@@ -8,7 +8,7 @@ import type { Direction, SaveDirectionInput, SaveDirectionResult } from '../src/
 // the Jira renderer. No bridge or external service is contacted.
 const hosts = [
   'Box', 'Button', 'ButtonGroup', 'ErrorMessage', 'Form', 'FormFooter', 'FormHeader', 'FormSection',
-  'HelperMessage', 'Inline', 'Label', 'Lozenge', 'SectionMessage', 'Stack', 'Text', 'TextArea',
+  'HelperMessage', 'Inline', 'Label', 'Link', 'Lozenge', 'SectionMessage', 'Stack', 'Text', 'TextArea', 'Textfield',
 ];
 mock.module('@forge/react', { exports: {
   xcss: (style: unknown) => style,
@@ -22,7 +22,7 @@ test('CG-9: keep a real editor draft through a pivot, duplicate click and failed
     version: 1, goal: 'Upload a file', constraints: null,
     agent_instructions: null, pivot_reason: null, since: null,
   };
-  const latest = { ...original, version: 2, goal: 'Use links instead' };
+  const latest = { ...original, version: 2, goal: 'Use links instead', repository_url: 'https://example.org/new' };
   const calls: SaveDirectionInput[] = [];
   let closed = 0;
   let screen!: ReactTestRenderer;
@@ -42,6 +42,7 @@ test('CG-9: keep a real editor draft through a pivot, duplicate click and failed
   const control = (testId: string) => screen.root.findByProps({ testId }).props;
   const draft = {
     goal: 'Share documentation', constraints: 'Public links', 'agent-instructions': 'Verify access',
+    repository: 'https://example.org/draft',
     'project-success': 'Everyone can open the link', taste: 'Try the example manually',
     'pivot-reason': 'Clarify scope',
   };
@@ -61,6 +62,8 @@ test('CG-9: keep a real editor draft through a pivot, duplicate click and failed
     assert.equal(calls.length, 1);
     assert.equal(calls[0].baseVersion, 1);
     assert.equal(control('direction-conflict-goal').children, latest.goal);
+    assert.equal(screen.root.findByProps({ href: latest.repository_url }).props.openNewTab, true);
+    assert.equal(calls[0].repositoryUrl, draft.repository);
     retained();
     await act(async () => { submit(); });
     await act(async () => { control('direction-review-button').onClick(); });

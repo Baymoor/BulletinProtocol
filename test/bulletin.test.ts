@@ -129,7 +129,7 @@ mock.module('@forge/events', { exports: { Queue: class {} } });
 const uiKit = [
   'Badge', 'Box', 'Button', 'ButtonGroup', 'EmptyState', 'ErrorMessage', 'Form', 'FormFooter', 'FormHeader',
   'FormSection', 'Heading', 'HelperMessage', 'Inline', 'Label', 'Link', 'Lozenge', 'SectionMessage', 'Stack',
-  'Text', 'TextArea',
+  'Text', 'TextArea', 'Textfield',
 ];
 // The panel file hands its top element to Forge as soon as it is loaded. Keep
 // that element so a test can render it with React's test renderer.
@@ -280,7 +280,7 @@ const candidatePanel = async () => {
 
 test('Upgrade: run the additive migrations over populated v003 tables without hiding older history', async () => {
   assert.deepEqual(migrations.map(step => step.name.slice(0, 4)),
-    Array.from({ length: 18 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
+    Array.from({ length: 19 }, (_, i) => 'v' + String(i + 1).padStart(3, '0')));
   database.close();
   database = new DatabaseSync(':memory:');
   applyMigrations(0, 3);
@@ -2069,6 +2069,79 @@ const submitDirection = (values: Record<string, unknown> = {}, user = actor, pro
   }, user) as Promise<import('../src/contracts').SaveDirectionResult>;
 
 const storedDirections = () => database.prepare('SELECT * FROM directions ORDER BY version').all();
+
+const repositoryUrl = 'https://github.com/example/MusicEngine';
+
+test('Repository: ordinary saves work before v019, while a link waits for its column', async () => {
+  database.close();
+  database = new DatabaseSync(':memory:');
+  applyMigrations(0, 18);
+  const first = await submitDirection({ repositoryUrl: '', taste: 'Check the mix' });
+  assert.ok(first.ok && first.direction.repository_url === null);
+
+  const draft = { baseVersion: 1, pivotReason: 'Add the repository', repositoryUrl };
+  const delayed = await submitDirection(draft);
+  assert.ok(!delayed.ok && delayed.error === 'NOT_READY');
+  assert.equal(storedDirections().length, 1);
+
+  applyMigrations(18);
+  const retry = await submitDirection(draft);
+  assert.ok(retry.ok && retry.direction.repository_url === repositoryUrl);
+  assert.deepEqual(retry.direction.changed_fields, ['Repository URL']);
+  assert.equal(retry.direction.taste, 'Check the mix');
+  assert.equal(storedDirections()[0].repository_url, null);
+});
+
+test('Repository: the panel, project, history and MCP share one versioned link', async () => {
+  const first = await submitDirection({ repositoryUrl: '  ' + repositoryUrl + '  ' });
+  assert.ok(first.ok && first.direction.repository_url === repositoryUrl);
+  const olderClient = await submitDirection({ baseVersion: 1, pivotReason: 'Review scope' });
+  assert.ok(olderClient.ok && olderClient.direction.repository_url === repositoryUrl);
+  assert.deepEqual(olderClient.direction.changed_fields, []);
+  const current = await getDirection({ projectKey: 'CG' }, colleague);
+  assert.ok(current.ok && current.project_context?.includes(repositoryUrl));
+  assert.equal(current.direction.repository_url, repositoryUrl);
+
+  const cleared = await onProject('saveProjectDirection', {
+    baseVersion: 2, goal: 'Initial goal', constraints: '', agentInstructions: '',
+    pivotReason: 'Remove the repository', repositoryUrl: '   ',
+  }) as import('../src/contracts').SaveDirectionResult;
+  assert.ok(cleared.ok && cleared.direction.repository_url === null);
+  assert.deepEqual(cleared.direction.changed_fields, ['Repository URL']);
+  const history = await onProject('getProjectData', { earlierVersion: 1 }) as import('../src/contracts').ProjectData;
+  assert.ok(history.ready && history.earlier?.repository_url === repositoryUrl);
+  assert.equal(history.direction.repository_url, null);
+  assert.deepEqual(storedDirections().map(row => row.repository_url), [repositoryUrl, repositoryUrl, null]);
+  const latest = await getDirection({ projectKey: 'CG' }, colleague);
+  assert.ok(latest.ok && latest.project_context && !latest.project_context.includes(repositoryUrl));
+});
+
+test('Repository: reject unsafe URLs and non-text values before SQL', async () => {
+  for (const invalid of [null, 1, [], 'http://example.org/repo', 'https://user:secret@example.org/repo',
+    repositoryUrl + '?token=secret', repositoryUrl + '#main', repositoryUrl.padEnd(1001, 'a')]) {
+    const result = await submitDirection({ repositoryUrl: invalid });
+    assert.ok(!result.ok && result.error === 'INVALID_INPUT');
+    assert.doesNotMatch(result.message, /secret/);
+  }
+  assert.equal(statements, 0);
+});
+
+test('Repository: access checks protect links and a stale editor cannot clear a newer value', async () => {
+  const first = await submitDirection({ repositoryUrl });
+  assert.ok(first.ok);
+  const denied = await submitDirection({ baseVersion: 1, pivotReason: 'Clear', repositoryUrl: '' }, colleague);
+  assert.ok(!denied.ok && denied.error === 'ACCESS_DENIED' && !denied.direction);
+  const conflict = await submitDirection({ repositoryUrl: '' });
+  assert.ok(!conflict.ok && conflict.error === 'STALE_DIRECTION');
+  assert.equal(conflict.direction?.repository_url, repositoryUrl);
+  assert.deepEqual(storedDirections().map(row => row.repository_url), [repositoryUrl]);
+  const unrelated = await getDirection({ projectKey: 'OTHER' }, actor);
+  assert.ok(unrelated.ok && unrelated.direction.repository_url === null);
+  jiraStatus = 403;
+  const hidden = await getDirection({ projectKey: 'CG' }, actor);
+  assert.ok(!hidden.ok && hidden.error === 'ACCESS_DENIED');
+  assert.ok(!JSON.stringify(hidden).includes(repositoryUrl));
+});
 
 test('CG-9: old sites can still read and save, but cannot silently drop a new field during migration', async () => {
   database.close();

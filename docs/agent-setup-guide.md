@@ -21,7 +21,8 @@ You need a Jira Cloud test site, a site admin for installation, a Jira project l
 
 2. Sign in through Atlassian, select the same test site and review the consent prompt. Never paste passwords or API tokens into Jira or chat. Every user connects their own client.
 3. In **Set up agents**, copy the read-only prompt into a fresh client session. Compare the returned project key, version and goal with **Project Context**. Before first publication, expect v0 and no goal. A match verifies this read only. The checklist is personal and resets when you leave the view.
-4. As Jira project lead, select **Set direction**, enter a test goal and publish. Repeat the read and check for v1 and the exact goal. Follow the [two-client handoff example](../README.md#try-a-handoff) to verify delivery, review and closure. **Refresh** the board after each write.
+4. As Jira project lead, select **Set direction** or **Change direction**. Enter the goal and optionally paste the repository root in **Repository URL**, for example `https://github.com/owner/repository`. Keep branch rules in **Constraints**. Anyone who can read Project Context can see this link. Pasting it grants no access to the code.
+5. Publish the direction. In a fresh session repeat the read and compare the version, goal and repository URL. The URL should appear in both `direction.repository_url` and `project_context` when set. Follow the [two-client handoff example](../README.md#try-a-handoff) to verify delivery, review and closure. **Refresh** the board after each write.
 
 If the site is missing during sign-in, confirm tool exposure on that installation. If an issue is unavailable, check the exact issue key and access for both Jira accounts. If the schema is still being prepared, wait and refresh. Recheck the issue before retrying an uncertain write with the original submission ID.
 

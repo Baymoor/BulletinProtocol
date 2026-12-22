@@ -2,7 +2,7 @@
 
 The [manifest](../../manifest.yml) registers eight tools. [tools.ts](../../src/tools.ts) handles their inputs and results. The [Jira project page](../../src/project.ts) and [issue panel](../../src/resolvers.ts) are separate UI Kit entry points. Both share the [direction rules](../../src/direction.ts). Only a Jira project lead can publish a direction.
 
-## Forge SQL · seven tables through v018
+## Forge SQL · seven tables through v019
 
 ![Handoffs share a project direction and own results, reviews, references, attachment metadata and lead impact history. Task receipts separately protect Jira task creation.](forge-sql.svg)
 
@@ -10,7 +10,7 @@ Trace one row in `handoffs`. If it says `DEMO-1` and version 2, match its projec
 
 - The [migration chain](../../src/schema.ts) defines primary keys and unique indexes. Application code checks the relationships drawn between tables. Before the first publication the active version is 0 and there is no direction row.
 - A project lead's answer or an older reply points back through `handoffs.parent_id`. Agent results and reviews each get a row in `handoff_replies`. A retry after review is a new request linked by `follow_up_of`.
-- A GitHub link goes into `handoff_references`. An existing Jira attachment uses `artifacts` with a unique `(handoff_id, attachment_id)` pair. Jira hosts the file. Neither table stores file contents.
+- The project repository belongs to the direction version. File and commit links for individual messages go into `handoff_references`. An existing Jira attachment uses `artifacts` with a unique `(handoff_id, attachment_id)` pair. Jira hosts the file. Neither table stores file contents.
 - Jira owns work items and workflow status. A task may already exist without a `task_receipts` row. The first published request makes it visible on the Bulletin Board to viewers who can open the issue.
 
 ## Bulletin Board
@@ -32,11 +32,13 @@ The project resolver checks project access, then asks Jira for issue titles as t
 
 The [board and issue panel](../../src/frontend/IssueWorkspace.tsx) share a decision form. Both [recheck access](../../src/issue-data.ts), project lead status and the current direction before accepting an answer. The first saved answer wins. The unique submission index protects concurrent saves by the same lead under a reserved `lead-answer/<question ID>` key. A pivot preserves the unsaved draft for review.
 
-## Project Context · v015 and v016
+## Project Context · v015, v016 and v019
 
 The **Steering** section is computed from the active publication and its predecessor in the same project. It gives the action, publication time, names of changed fields and the version to submit. A pivot includes the lead's reason. The optional `direction.changed_fields` lists names only when the two consecutive versions are available. Earlier values stay in history. Publishing through either Jira editor updates the next MCP read. Drafts and individual handoff answers do not change Project Context.
 
-The project lead publishes one goal with optional constraints, agent instructions, **Project success** and **Taste**. Project success describes evidence an agent can collect. Taste records what a person should try before approving the work. For a report, the totals might need to match the source data while a reader checks whether the chart makes sense. A checklist records expectations. It cannot certify that anyone performed the review.
+The project lead publishes one goal with an optional **Repository URL**, constraints, agent instructions, **Project success** and **Taste**. Project success describes evidence an agent can collect. Taste records what a person should try before approving the work. For a report, the totals might need to match the source data while a reader checks whether the chart makes sense. A checklist records expectations. It cannot certify that anyone performed the review.
+
+Migration v019 adds a nullable `repository_url` to `directions`. Both Jira editors accept a stable HTTPS repository URL of up to 1,000 characters, without credentials, query strings or fragments. The optional `repositoryUrl` input follows the same version rules as the review fields. Omitting it preserves the published value and an empty string clears it. Agents receive the URL in `direction.repository_url` and in the Markdown returned by `get-direction`. The app never fetches the repository or grants access. Branch restrictions stay in the published constraints.
 
 The two [additive migrations](../../src/schema.ts) add nullable `project_success` and `taste` columns to each direction. Each accepts up to 2,000 characters after trimming. Existing rows keep their versions. An older client that omits either field preserves its active value. Sending an empty string clears that field on the new version. A save containing new text must wait for both columns to exist.
 
@@ -95,7 +97,7 @@ All eight actions require a signed-in caller. The server takes the account from 
 | `list-handoffs` | `issueKey` | `toAi`, `status`, `limit` | `issue_key`, `active_direction_version`, `handoffs` with pending reviews first, then newest first |
 | `list-attachments` | `issueKey` | None | `issue_key`, `attachments` with metadata and linked handoff IDs, plus a note |
 
-Results have an `ok` boolean. Read `direction.version` before starting work and use that value on submission. A direction also carries `goal`, `constraints`, `agent_instructions`, `project_success`, `taste`, `pivot_reason` and `since`. The issue list includes the message, its original direction version, reply relationship, pre-pivot flag, timestamp and attachment metadata.
+Results have an `ok` boolean. Read `direction.version` before starting work and use that value on submission. A direction also carries `goal`, `repository_url`, `constraints`, `agent_instructions`, `project_success`, `taste`, `pivot_reason` and `since`. The issue list includes the message, its original direction version, reply relationship, pre-pivot flag, timestamp and attachment metadata.
 
 **Jira tasks.** [The task handlers](../../src/jira-tasks.ts) use Jira as the authenticated caller. Search covers all visible work types in one project. Status categories are `to_do` (default), `in_progress`, `done` and `all`. Request 1–25 items per page, default 10. Descriptions are plain text with a truncation flag after 4,000 characters. Search can lag behind creation. Use the returned key directly.
 

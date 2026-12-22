@@ -18,7 +18,23 @@ import {
   parseReferenceUrlsInput,
   splitInlineHttpsLinks,
   validateHttpsReference,
+  validateRepositoryUrl,
 } from '../src/references';
+
+test('repository links accept HTTPS roots, including nested groups, but reject file and secret links', () => {
+  for (const url of ['https://github.com/owner/engine.git', 'https://gitlab.example.org/team/code/app/']) {
+    const result = validateRepositoryUrl(' ' + url + ' ');
+    assert.ok(result.ok);
+    assert.equal(result.url, url);
+  }
+  for (const invalid of ['https://host/', 'https://github.com/user/repo/tree/main', 'https://github.com/owner',
+    'https://git.example/group/%2E%2e/app', 'https://git.example/group/repo?', 'https://git.example/group/repo#',
+    'https://git.example/team/repo%0A', 'https://user:secret@example.com/team/repo', 'https://host/team/a?token=x',
+    'https://host/a/' + 'x'.repeat(1000), 'http://host/team/repo', 'https://host/team/<repo>']) {
+    assert.equal(validateRepositoryUrl(invalid).ok, false);
+  }
+  assert.ok(validateHttpsReference('https://github.com/org/app/blob/main/README.md#L5').ok);
+});
 
 // Approved UI Kit component names allowed across ReferenceLinks and DirectionOverview.
 const APPROVED_UI_KIT = new Set([

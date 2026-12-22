@@ -49,6 +49,7 @@ async function saveDirection({ context, payload }: Request<SaveDirectionInput>):
   return changeDirection({
     baseVersion: payload?.baseVersion,
     goal: payload?.goal,
+    repositoryUrl: payload?.repositoryUrl,
     constraints: payload?.constraints,
     agentInstructions: payload?.agentInstructions,
     projectSuccess: payload?.projectSuccess,

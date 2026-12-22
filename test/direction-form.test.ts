@@ -32,11 +32,13 @@ const APPROVED_UI_KIT = new Set([
   'HelperMessage',
   'Inline',
   'Label',
+  'Link',
   'Lozenge',
   'SectionMessage',
   'Stack',
   'Text',
   'TextArea',
+  'Textfield',
 ]);
 
 // Stub '@forge/react' before requiring the compiled component module.
@@ -158,6 +160,8 @@ function makeProps(overrides: Partial<DirectionFormProps> = {}) {
   const props: DirectionFormProps = {
     baseVersion: 0,
     goal: '',
+    repositoryUrl: '',
+    onRepositoryUrlChange: () => {},
     constraints: '',
     agentInstructions: '',
     projectSuccess: '',
@@ -238,23 +242,18 @@ test('CG-9: renders initial v0 mode, omits the pivot reason, and uses only appro
   assert.match(fullText, /Draft base: v0 \(unset\)/);
   assert.match(fullText, /Next version v1/);
 
-  // Verify accessible Label -> TextArea pairing across all five initial fields.
+  // Keep the repository directly after the goal in both direction editors.
   const labels = findAll(tree, (element) => element.type === 'Label');
-  assert.equal(labels.length, 5);
-  assert.equal(labels[3].props?.labelFor, 'direction-project-success-input');
-  assert.equal(labels[4].props?.labelFor, 'direction-taste-input');
-  assert.equal(labels[0].props?.labelFor, 'direction-goal-input');
-  assert.equal(findByTestId(tree, 'direction-goal-input')?.props?.id, 'direction-goal-input');
-  assert.equal(labels[1].props?.labelFor, 'direction-constraints-input');
-  assert.equal(
-    findByTestId(tree, 'direction-constraints-input')?.props?.id,
-    'direction-constraints-input'
-  );
-  assert.equal(labels[2].props?.labelFor, 'direction-agent-instructions-input');
-  assert.equal(
-    findByTestId(tree, 'direction-agent-instructions-input')?.props?.id,
-    'direction-agent-instructions-input'
-  );
+  const fields = ['goal', 'repository', 'constraints', 'agent-instructions', 'project-success', 'taste'];
+  assert.equal(labels.length, fields.length);
+  for (const [index, field] of fields.entries()) {
+    const id = 'direction-' + field + '-input';
+    assert.equal(labels[index].props?.labelFor, id);
+    assert.equal(findByTestId(tree, id)?.props?.id, id);
+  }
+  assert.equal(findByTestId(tree, 'direction-repository-input')?.type, 'Textfield');
+  assert.match(fullText, /Repository URL \(optional\)/);
+  assert.match(fullText, /credentials, query parameters and fragments/);
   // No earlier direction exists, so there is no pivot to explain.
   assert.equal(findByTestId(tree, 'direction-pivot-reason-input'), undefined);
 
@@ -326,7 +325,7 @@ test('CG-9: requires non-blank goal always and requires non-blank pivot reason o
   const reason = findByTestId(missingReasonTree, 'direction-pivot-reason-input');
   assert.equal(reason?.props?.isRequired, true);
   assert.equal(reason?.props?.id, 'direction-pivot-reason-input');
-  assert.equal(findAll(missingReasonTree, el => el.type === 'Label')[5].props?.labelFor, reason?.props?.id);
+  assert.equal(findAll(missingReasonTree, el => el.type === 'Label').at(-1)?.props?.labelFor, reason?.props?.id);
   assert.equal(findByTestId(missingReasonTree, 'direction-pivot-reason-error'), undefined);
   assert.equal(findByTestId(missingReasonTree, 'direction-submit-button')?.props?.isDisabled, true);
   triggerFormSubmit(missingReasonTree);
@@ -486,7 +485,31 @@ test('CG-9: enforces limits on goal, constraints, instructions and pivot reason'
   assert.equal(overState.getSubmitCalls(), 0);
 });
 
-test('CG-9: forwards controlled TextArea edits verbatim and ignores edits while saving', () => {
+test('CG-9: only a usable HTTPS repository link or an empty field permits submission', () => {
+  for (const repositoryUrl of ['  ', ' https://github.com/example/project ', 'https://git.example.com/team/project']) {
+    const draft = makeProps({ goal: 'Publish', repositoryUrl });
+    const tree = render(draft.props);
+    assert.equal(findByTestId(tree, 'direction-repository-error'), undefined);
+    triggerFormSubmit(tree);
+    assert.equal(draft.getSubmitCalls(), 1);
+  }
+
+  for (const repositoryUrl of [
+    'http://example.org/repo', 'https://user:pass@example.org/repo',
+    'https://example.org/repo?token=sample', 'https://example.org/repo#section',
+    'https://github.com/org/repo/issues', 'https://example.org/' + 'a'.repeat(1000),
+  ]) {
+    const draft = makeProps({ goal: 'Publish', repositoryUrl });
+    const tree = render(draft.props);
+    assert.ok(findByTestId(tree, 'direction-repository-error'));
+    assert.equal(findByTestId(tree, 'direction-repository-input')?.props?.isInvalid, true);
+    assert.equal(findByTestId(tree, 'direction-submit-button')?.props?.isDisabled, true);
+    triggerFormSubmit(tree);
+    assert.equal(draft.getSubmitCalls(), 0);
+  }
+});
+
+test('CG-9: forwards controlled edits verbatim and ignores edits while saving', () => {
   const activeState = makeProps({ baseVersion: 1 });
   const activeTree = render(activeState.props);
 
@@ -516,6 +539,7 @@ test('CG-9: forwards controlled TextArea edits verbatim and ignores edits while 
   const savingState = makeProps({
     baseVersion: 1,
     goal: 'Locked goal',
+    onRepositoryUrlChange: () => assert.fail('Repository changed during save'),
     onProjectSuccessChange: () => assert.fail('Success changed during save'),
     onTasteChange: () => assert.fail('Taste changed during save'),
     pivotReason: 'Locked reason',
@@ -525,6 +549,7 @@ test('CG-9: forwards controlled TextArea edits verbatim and ignores edits while 
 
   for (const testId of [
     'direction-goal-input',
+    'direction-repository-input',
     'direction-constraints-input',
     'direction-agent-instructions-input',
     'direction-project-success-input',

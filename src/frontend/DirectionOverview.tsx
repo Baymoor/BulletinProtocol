@@ -25,7 +25,7 @@ import {
 } from '@forge/react';
 import type { Direction, HandoffStatus, PanelHandoff } from '../contracts';
 import { HandoffReplies, formatParty, formatReviewOutcome } from './HandoffReplies';
-import { InlineReferenceText, ReferenceLinkList } from './ReferenceLinks';
+import { InlineReferenceText, ReferenceLinkList, RepositoryLink } from './ReferenceLinks';
 
 // Extends PanelHandoff with optional legacy CG-13 references alongside contract referenceUrls.
 export type OverviewHandoff = PanelHandoff & {
@@ -419,6 +419,7 @@ export function DirectionSummary({ direction, refreshing, onRefresh, onSteer }: 
               <DirectionText value={goal} bold />
             </Stack>
 
+            <RepositoryLink url={direction.repository_url} />
             {constraints && <DirectionField label="Constraints" value={constraints} />}
             {agentInstructions && (
               <DirectionField label="Agent instructions" value={agentInstructions} />

@@ -7,9 +7,7 @@
 //   error, conflict state, and backend persistence. Keeping this component pure ensures a
 //   refresh never silently advances baseVersion, preserves user input on error or conflict,
 //   and keeps unit tests deterministic.
-// - Validation mirrors the Forge SQL directions table in src/schema.ts
-//   (goal VARCHAR(2000), constraints_text VARCHAR(4000), agent_instructions VARCHAR(4000),
-//   project_success and taste VARCHAR(2000), pivot_reason VARCHAR(1000)) using trimmed counts.
+// - The form and the server share field limits and repository URL validation.
 // - Pivot reason is hidden when setting the initial direction (v0 to v1) and required on
 //   every subsequent pivot (baseVersion > 0).
 // - Optimistic conflict handling: when conflict is present, the form shows both the draft's
@@ -21,19 +19,25 @@ import {
   Box,
   Button,
   ButtonGroup,
+  ErrorMessage,
   Form,
   FormFooter,
   FormHeader,
   FormSection,
+  HelperMessage,
   Inline,
+  Label,
   Lozenge,
   SectionMessage,
   Stack,
   Text,
+  Textfield,
   xcss,
 } from '@forge/react';
 import { DIRECTION_LIMITS, type Direction } from '../contracts';
+import { validateRepositoryUrl } from '../references';
 import DirectionFieldEditor from './DirectionFieldEditor';
+import { RepositoryLink } from './ReferenceLinks';
 
 // Use the same limits for the UI counters and server-side validation.
 export const {
@@ -47,12 +51,14 @@ export const {
 export interface DirectionFormProps {
   baseVersion: number;
   goal: string;
+  repositoryUrl?: string;
   constraints: string;
   agentInstructions: string;
   projectSuccess: string;
   taste: string;
   pivotReason: string;
   onGoalChange: (value: string) => void;
+  onRepositoryUrlChange: (value: string) => void;
   onConstraintsChange: (value: string) => void;
   onAgentInstructionsChange: (value: string) => void;
   onProjectSuccessChange: (value: string) => void;
@@ -74,6 +80,7 @@ export interface DirectionValidation {
   agentInstructionsTrimmedLength: number;
   pivotReasonTrimmedLength: number;
   goalError: string | null;
+  repositoryUrlError: string | null;
   constraintsError: string | null;
   agentInstructionsError: string | null;
   projectSuccessError: string | null;
@@ -119,7 +126,8 @@ export function validateDirectionInput(
   agentInstructions: string,
   pivotReason: string,
   projectSuccess = '',
-  taste = ''
+  taste = '',
+  repositoryUrl = ''
 ): DirectionValidation {
   const isPivot = baseVersion > 0;
   const goalTrimmed = goal.trim();
@@ -133,6 +141,9 @@ export function validateDirectionInput(
   } else if (goalTrimmed.length > MAX_GOAL_LENGTH) {
     goalError = `Project goal must be ${MAX_GOAL_LENGTH} characters or fewer (currently ${goalTrimmed.length}).`;
   }
+
+  const repository = repositoryUrl.trim() ? validateRepositoryUrl(repositoryUrl) : null;
+  const repositoryUrlError = repository && !repository.ok ? repository.message : null;
 
   let constraintsError: string | null = null;
   if (constraintsTrimmed.length > MAX_CONSTRAINTS_LENGTH) {
@@ -157,7 +168,7 @@ export function validateDirectionInput(
     ? `Taste must be ${DIRECTION_LIMITS.taste} characters or fewer.` : null;
 
   const valid =
-    !projectSuccessError && !tasteError &&
+    !repositoryUrlError && !projectSuccessError && !tasteError &&
     goalTrimmed.length > 0 &&
     goalTrimmed.length <= MAX_GOAL_LENGTH &&
     constraintsTrimmed.length <= MAX_CONSTRAINTS_LENGTH &&
@@ -172,6 +183,7 @@ export function validateDirectionInput(
     agentInstructionsTrimmedLength: agentInstructionsTrimmed.length,
     pivotReasonTrimmedLength: pivotReasonTrimmed.length,
     goalError,
+    repositoryUrlError,
     constraintsError,
     agentInstructionsError,
     projectSuccessError,
@@ -185,12 +197,14 @@ export function validateDirectionInput(
 function DirectionForm({
   baseVersion,
   goal,
+  repositoryUrl = '',
   constraints,
   agentInstructions,
   projectSuccess,
   taste,
   pivotReason,
   onGoalChange,
+  onRepositoryUrlChange,
   onConstraintsChange,
   onAgentInstructionsChange,
   onProjectSuccessChange,
@@ -210,7 +224,8 @@ function DirectionForm({
     agentInstructions,
     pivotReason,
     projectSuccess,
-    taste
+    taste,
+    repositoryUrl
   );
   const isPivot = validation.isPivot;
   const targetVersion = baseVersion >= 0 ? baseVersion + 1 : 1;
@@ -334,6 +349,8 @@ function DirectionForm({
                         </Text>
                       </Stack>
 
+                      <RepositoryLink url={conflict.repository_url} label="Latest repository" />
+
                       {conflictConstraints && (
                         <Stack space="space.025">
                           <Text size="small" weight="semibold" color="color.text.subtle">
@@ -403,6 +420,24 @@ function DirectionForm({
               value={goal} onChange={onGoalChange} saving={saving} error={validation.goalError}
               placeholder="What should change for the person using this project?"
             />
+            <Stack space="space.050">
+              <Label labelFor="direction-repository-input">Repository URL (optional)</Label>
+              <Textfield
+                id="direction-repository-input" testId="direction-repository-input"
+                name="repositoryUrl" value={repositoryUrl}
+                placeholder="https://github.com/owner/repository"
+                isDisabled={saving} isInvalid={Boolean(validation.repositoryUrlError)}
+                aria-invalid={Boolean(validation.repositoryUrlError)}
+                onChange={event => { if (!saving) onRepositoryUrlChange(event.target.value); }}
+              />
+              <HelperMessage>
+                Agents read this HTTPS link in Project Context and need their own repository access.
+                Leave out credentials, query parameters and fragments.
+              </HelperMessage>
+              {validation.repositoryUrlError && (
+                <ErrorMessage testId="direction-repository-error">{validation.repositoryUrlError}</ErrorMessage>
+              )}
+            </Stack>
             <DirectionFieldEditor
               id="direction-constraints" name="constraints" label="Constraints"
               value={constraints} onChange={onConstraintsChange}

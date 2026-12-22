@@ -3,6 +3,7 @@ import { Button, Inline, Link, SectionMessage, Stack, Text } from '@forge/react'
 import { makeInvoke } from '@forge/bridge';
 import type { Direction, PanelData, PanelHandoff, PanelResolvers, ProjectResolvers } from '../contracts';
 import DirectionOverview from './DirectionOverview';
+import { RepositoryLink } from './ReferenceLinks';
 import DirectionEditor from './DirectionEditor';
 import DecisionForm from './DecisionForm';
 
@@ -173,6 +174,7 @@ export default function IssueWorkspace({ card }: { card?: BoardCard }) {
         <SectionMessage appearance={newDirection ? 'warning' : 'information'}>
           {newDirection && <Text>The direction changed. Review the new goal before sending your draft.</Text>}
           <Text>Direction v{direction.version} · {direction.goal ?? 'No goal set'}</Text>
+          <RepositoryLink url={direction.repository_url} />
           {direction.constraints && <Text>{direction.constraints}</Text>}
           {direction.agent_instructions && <Text>{direction.agent_instructions}</Text>}
           {direction.project_success && <Text>Project success · {direction.project_success}</Text>}

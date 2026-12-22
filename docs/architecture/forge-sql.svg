@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1384" height="1300" viewBox="0 0 1384 1300" role="img" aria-labelledby="title desc">
-  <title id="title">How a handoff keeps its context · Forge SQL through v018</title>
+  <title id="title">How a handoff keeps its context · Forge SQL through v019</title>
   <desc id="desc">The app matches each handoff to a project and direction version. A handoff can have one result and one review, many lead impact changes and many Jira attachment records. Each HTTPS reference belongs to a handoff or a reply. A separate receipt protects Jira task creation. PK marks primary keys and a question mark marks a nullable column.</desc>
   <style>
     text { font-family: 'Segoe UI', Arial, sans-serif; fill: #162a48 }
@@ -20,7 +20,7 @@
     .verb { font-size: 15px; font-weight: 600; text-anchor: middle; fill: #425675 }
   </style>
   <rect width="1384" height="1300" rx="18" fill="#f3f7fc"/>
-  <text class="over" x="32" y="38">BULLETIN PROTOCOL  /  FORGE SQL  /  V001–V018</text>
+  <text class="over" x="32" y="38">BULLETIN PROTOCOL  /  FORGE SQL  /  V001–V019</text>
   <text class="title" x="32" y="81">How a handoff keeps its context</text>
   <text class="intro" x="32" y="114">Start with handoffs. The project key and direction version identify the goal at the time of each request.</text>
   <text class="note" text-anchor="end" x="1352" y="78">PK   Primary key     ·     ?   Nullable</text>
@@ -43,7 +43,7 @@
     <text class="verb" transform="translate(916 777) rotate(-90)">request links</text>
   </g>
   <g id="directions" transform="translate(32 140)">
-    <rect width="380" height="430" rx="14" class="card"/>
+    <rect width="380" height="453" rx="14" class="card"/>
     <path d="M0 14Q0 0 14 0H366Q380 0 380 14V47H0Z" fill="#244880"/>
     <text class="table" x="16" y="31">directions</text>
     <text class="caption" x="16" y="71">One publication per project version</text>
@@ -64,9 +64,10 @@
     <text x="16" y="328" class="field">created_by</text><text x="364" y="328" class="type">VARCHAR(128)</text>
     <rect x="1" y="334" width="378" height="25" fill="#f3f7fc"/>
     <text x="16" y="353" class="field">created_at</text><text x="364" y="353" class="type">DATETIME</text>
-    <path d="M16 364h348" stroke="#cad7e9"/>
-    <text x="16" y="388" class="note">Unique together · project_key, version</text>
-    <text x="16" y="410" class="note">v0 means no direction has been saved.</text>
+    <text x="16" y="378" class="field">repository_url</text><text x="364" y="378" class="type">VARCHAR(1000) ?</text>
+    <path d="M16 390h348" stroke="#cad7e9"/>
+    <text x="16" y="413" class="note">Unique together · project_key, version</text>
+    <text x="16" y="435" class="note">v0 means no direction has been saved.</text>
   </g>
 
   <g id="handoffs" transform="translate(502 140)">

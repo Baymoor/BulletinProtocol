@@ -10,7 +10,23 @@
 //   removable Fallback A inline link renderer (InlineReferenceText).
 
 import { Box, Inline, Link, Lozenge, Stack, Text, xcss } from '@forge/react';
-import { extractValidReferences, splitInlineHttpsLinks } from '../references';
+import { extractValidReferences, splitInlineHttpsLinks, validateRepositoryUrl } from '../references';
+
+// Use the same rule for active, historical and conflicting directions.
+// Opening the repository is always the viewer's choice.
+export function RepositoryLink({ url, label = 'Repository' }: { url?: string | null; label?: string }) {
+  if (!url) return null;
+  const repository = validateRepositoryUrl(url);
+  if (!repository.ok) return null;
+  return (
+    <Stack space="space.025">
+      <Text size="small" weight="semibold" color="color.text.subtle">{label}</Text>
+      <Text>
+        <Link href={repository.url} openNewTab>{repository.url}</Link>
+      </Text>
+    </Stack>
+  );
+}
 
 export interface ReferenceLinkListProps {
   references: readonly string[] | null | undefined;
